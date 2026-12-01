@@ -19,6 +19,19 @@ class BrowserTest(StaticLiveServerTestCase):
             page.get_by_role("heading",name="Centro de operaciones").wait_for()
             for width in (1440,1280,768,390):
                 page.set_viewport_size({"width":width,"height":900})
+                page.goto(self.live_server_url+reverse("dashboard"))
+                page.get_by_role("heading",name="Centro de operaciones").wait_for()
+                self.assertEqual(page.locator(".priority-card").count(),4)
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
+                if width<=900:
+                    toggle=page.get_by_role("button",name="Mostrar u ocultar navegación")
+                    toggle.click()
+                    page.locator("#app-sidebar").wait_for(state="visible")
+                    page.keyboard.press("Escape")
+                    page.locator("#app-sidebar").wait_for(state="hidden")
+                else:
+                    page.locator("#app-sidebar").wait_for(state="visible")
+                page.set_viewport_size({"width":width,"height":900})
                 page.goto(self.live_server_url+reverse("order_new"))
                 page.get_by_role("heading",name="Nuevo pedido").wait_for()
                 previous=page.locator("#line-list .line").count()

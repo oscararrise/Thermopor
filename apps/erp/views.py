@@ -39,7 +39,15 @@ def dashboard(request):
         chart("Producción diaria · 30 días",[(d.isoformat(),n) for d,n in daily.values("date").annotate(n=Sum("quantity")).order_by("date").values_list("date","n")],kind="line"),
         chart("Inventario comprometido",[(r["product"].name,r["reserved"]) for r in sorted(plan,key=lambda r:r["reserved"],reverse=True)[:8] if r["reserved"]]),
     ]
-    return render(request,"dashboard.html",{"cards":cards,"charts":charts,"orders":orders.select_related("seller").order_by("-created_at")[:10]})
+    priority=[
+        ("Pedidos pendientes",counts.get("ORDER",0),"order","Por confirmar",reverse("orders")+"?state=ORDER"),
+        ("Para producción",counts.get("PRODUCTION",0),"production","En planificación",reverse("plan")),
+        ("Para despachar",counts.get("DISPATCH",0),"dispatch","Con inventario reservado",reverse("orders")+"?state=DISPATCH"),
+        ("Para facturar",counts.get("BILLING",0),"billing","Despachados sin cierre",reverse("orders")+"?state=BILLING"),
+    ]
+    return render(request,"dashboard.html",{"cards":cards,"priority":priority,"charts":charts,
+        "orders":orders.select_related("seller").order_by("-created_at")[:6],"today":today,
+        "shortages":sum(x["pending"]>0 for x in plan),"units_pending":sum(x["pending"] for x in plan)})
 
 @login_required
 def master(request,kind,pk=None):
