@@ -8,7 +8,7 @@ Fuentes: REQUERIMIENTO PROYECTO 2026 THERMOPOR SAS.docx y versión (1), nueve p�
 | 1–2, cliente | Lista, Nuevo, Guardar, Borrar | Alta, edición, búsqueda; desactivar, no borrar | master |
 | 2, producto | Código, nombre, precio sin IVA, IVA | Product: UUID, texto, Decimal 2 decimales, porcentaje 0–100 | ProductForm |
 | 2, vendedor | Código, nombre, Lista/Nuevo/Guardar/Borrar | Seller: UUID, texto, usuario opcional, activo | SellerForm |
-| 3, producción | Fecha, turno, producto, cantidad buena | ProductionRecord: fecha, turno 1/2, FK Product, entero positivo, único por fecha/turno/producto | record_production |
+| 3, producción | Fecha, turno, producto, cantidad buena | ProductionRecord: fecha, turno 1/2, FK Product, entero positivo, único por fecha/turno/producto | record_production y production_batch |
 | 3–4, pedido | Cliente, NIT histórico, dirección, ciudad, teléfono, contacto, vendedor, OC, observaciones | Order: FK y texto histórico; editable ORDER, cliente bloqueado en PRODUCTION | OrderForm, save_order, customer_defaults |
 | 3–4, pedido | Fecha, consecutivo, IVA | Order.created_at automático, Sequence, includes_vat y remittance_mode separados | save_order |
 | 4–6, líneas | Producto, paquetes, cantidad, precio, total | OrderItem: FK, entero >=0/ >0, Decimal, histórico; editable hasta producción | Lines, suggest_price, save_order |

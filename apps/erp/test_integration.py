@@ -87,3 +87,19 @@ class IntegrationTests(TestCase):
         self.assertContains(self.client.get(reverse("remittance",args=[o.pk])),"logo2.webp")
         self.client.get(reverse("remittance",args=[o.pk]))
         self.assertEqual(InventoryMovement.objects.count(),count)
+
+    def test_production_batch_and_duplicate(self):
+        payload={"date":timezone.localdate().isoformat(),"shift":1,"production-TOTAL_FORMS":1,"production-INITIAL_FORMS":0,"production-MIN_NUM_FORMS":1,"production-MAX_NUM_FORMS":100,"production-0-product":self.product.pk,"production-0-quantity":10}
+        self.assertEqual(self.client.post(reverse("production"),payload).status_code,302)
+        self.assertEqual(InventoryMovement.objects.filter(kind="PRODUCTION").count(),1)
+        self.assertEqual(self.client.post(reverse("production"),payload).status_code,200)
+        self.assertEqual(InventoryMovement.objects.filter(kind="PRODUCTION").count(),1)
+    def test_order_retry_token(self):
+        from uuid import uuid4
+        key=uuid4()
+        data=dict(customer=self.customer,delivery_address="Demo",delivery_city=self.city,phone="",contact="",seller=self.seller,purchase_order="",notes="",includes_vat=True,remittance_mode="BRANDED")
+        rows=[dict(product=self.product,packages=1,quantity=10,unit_price=Decimal("5000"))]
+        a=save_order(data,rows,self.user,request_key=key)
+        b=save_order(data,rows,self.user,request_key=key)
+        self.assertEqual(a.pk,b.pk)
+        self.assertEqual(Order.objects.count(),1)

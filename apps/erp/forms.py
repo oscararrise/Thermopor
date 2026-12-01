@@ -1,4 +1,5 @@
 from django import forms
+import uuid
 from django.forms import formset_factory
 from .models import Customer, City, Seller, Product, Order, OrderItem, ProductionRecord, Dispatch, InvoiceReference, DeliveryAddress
 
@@ -14,10 +15,21 @@ class CustomerForm(forms.ModelForm):
             self.fields["identification"].disabled=True
 ProductForm=model_form(Product,("name","list_price","vat_rate","active"))
 SellerForm=model_form(Seller,("name","user","active"))
-CityForm=model_form(City,("name","department","active"))
+class CityForm(forms.ModelForm):
+    class Meta:
+        model=City
+        fields=("name","department","active")
+    def clean(self):
+        data=super().clean()
+        name=data.get("name","").strip()
+        department=data.get("department","").strip()
+        if name and department and City.objects.filter(name__iexact=name,department__iexact=department).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("Ya existe la ciudad con ese departamento.")
+        return data
 AddressForm=model_form(DeliveryAddress,("customer","address","city","phone","contact","active"))
 class OrderForm(forms.ModelForm):
     version=forms.IntegerField(required=False,widget=forms.HiddenInput)
+    request_key=forms.UUIDField(required=False,widget=forms.HiddenInput)
     class Meta:
         model=Order
         fields=("customer","delivery_address","delivery_city","phone","contact","seller","purchase_order","notes","includes_vat","remittance_mode")
@@ -29,6 +41,7 @@ class OrderForm(forms.ModelForm):
                 self.fields["customer"].disabled=True
         else:
             self.fields["customer"].queryset=Customer.objects.filter(active=True)
+            self.initial["request_key"]=uuid.uuid4()
         self.fields["notes"].widget=forms.Textarea(attrs={"rows":2})
 LineForm=model_form(OrderItem,("product","packages","quantity","unit_price"))
 Lines=formset_factory(LineForm,extra=1,min_num=1,validate_min=True,max_num=100,validate_max=True,can_delete=True)

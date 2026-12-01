@@ -1,4 +1,7 @@
 from collections import Counter
+import json
+from django.core.serializers.json import DjangoJSONEncoder
+from django.forms.models import model_to_dict
 from decimal import Decimal, ROUND_HALF_UP
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -11,9 +14,17 @@ from .models import (AuditLog, Dispatch, InventoryBalance, InventoryMovement,
 def money(value):
     return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+def snapshot(obj,exclude=()):
+    fields=[f.name for f in obj._meta.concrete_fields if f.name not in exclude]
+    # No credential hashes, tokens or secret values enter the audit log.
+    return json.loads(json.dumps(model_to_dict(obj,fields=fields),cls=DjangoJSONEncoder,default=str))
+
+def order_snapshot(order):
+    return {"header":snapshot(order,("creation_key",)),"items":[snapshot(item) for item in order.items.all().order_by("pk")]}
+
 def audit(user, action, obj, details=None):
     AuditLog.objects.create(user=user, action=action, entity=obj._meta.model_name,
-                            entity_id=str(obj.pk), details=details or {})
+                            entity_id=str(obj.pk), details=json.loads(json.dumps(details or {},cls=DjangoJSONEncoder,default=str)))
 
 def lock_balance(product_id):
     Product.objects.select_for_update().get(pk=product_id)
@@ -70,7 +81,8 @@ def suggest_price(customer, product, exclude_order=None):
     return product.list_price if price is None else price
 
 @transaction.atomic
-def save_order(data, rows, user, order_id=None, expected_version=None):
+def save_order(data, rows, user, order_id=None, expected_version=None, request_key=None):
+    before=None
     if not rows:
         raise ValidationError("Agregue al menos un producto.")
     customer=data["customer"]
@@ -79,7 +91,13 @@ def save_order(data, rows, user, order_id=None, expected_version=None):
             raise ValidationError("Cliente inactivo.")
         seq,_=Sequence.objects.get_or_create(name="order")
         seq=Sequence.objects.select_for_update().get(pk=seq.pk)
-        order=Order(number=seq.next_value,created_by=user,updated_by=user)
+        if request_key:
+            previous=Order.objects.filter(creation_key=request_key).first()
+            if previous:
+                if previous.created_by_id!=user.pk:
+                    raise ValidationError("Identificador de solicitud inválido.")
+                return previous
+        order=Order(number=seq.next_value,created_by=user,updated_by=user,creation_key=request_key)
         Sequence.objects.filter(pk=seq.pk).update(next_value=F("next_value")+1)
     else:
         order=Order.objects.select_for_update().get(pk=order_id)
@@ -91,6 +109,11 @@ def save_order(data, rows, user, order_id=None, expected_version=None):
             raise ValidationError("Cliente bloqueado en producción.")
         if order.customer_id!=customer.pk and not customer.active:
             raise ValidationError("Cliente inactivo.")
+        before=order_snapshot(order)
+    if not data["seller"].active and (not order.pk or order.seller_id!=data["seller"].pk):
+        raise ValidationError("Vendedor inactivo.")
+    if not data["delivery_city"].active and (not order.pk or order.delivery_city_id!=data["delivery_city"].pk):
+        raise ValidationError("Ciudad inactiva.")
     old={x.product_id:x for x in order.items.all()} if order.pk else {}
     if not order.pk or order.customer_id!=customer.pk:
         order.customer_identification=customer.identification
@@ -131,7 +154,7 @@ def save_order(data, rows, user, order_id=None, expected_version=None):
     OrderItem.objects.bulk_create(lines)
     if is_new:
         OrderStatusHistory.objects.create(order=order,previous="",current=order.status,user=user)
-    audit(user,"order.create" if is_new else "order.edit",order,{"version":order.version,"total":str(order.total)})
+    audit(user,"order.create" if is_new else "order.edit",order,{"version":order.version,"before":before,"after":order_snapshot(order)})
     return order
 
 NEXT={"ORDER":"PRODUCTION","PRODUCTION":"DISPATCH","DISPATCH":"BILLING","BILLING":"INVOICED"}
@@ -193,11 +216,14 @@ def transition(order_id,target,user,expected_version,reason=""):
     return order
 
 @transaction.atomic
-def save_dispatch(order_id,data,user):
+def save_dispatch(order_id,data,user,expected_version=None):
     order=Order.objects.select_for_update().get(pk=order_id)
     if order.status not in ("DISPATCH","BILLING","INVOICED"):
         raise ValidationError("Transporte bloqueado.")
+    if expected_version is not None and order.version!=expected_version:
+        raise ValidationError("El pedido cambió. Recargue.")
     obj=Dispatch.objects.get(order=order)
+    before=snapshot(obj)
     allowed=("driver","driver_id_number","phone","plate","notes")
     if order.status=="DISPATCH":
         allowed+=("planned_date","freight_total","freight_thermopor")
@@ -207,21 +233,32 @@ def save_dispatch(order_id,data,user):
     obj.user=user
     obj.full_clean()
     obj.save()
-    audit(user,"dispatch.edit",obj)
+    order.version+=1
+    order.updated_by=user
+    order.save(update_fields=["version","updated_by","updated_at"])
+    audit(user,"dispatch.edit",obj,{"before":before,"after":snapshot(obj)})
     return obj
 
 @transaction.atomic
-def save_invoice(order_id,data,user):
+def save_invoice(order_id,data,user,expected_version=None):
     order=Order.objects.select_for_update().get(pk=order_id)
     if order.status!="BILLING":
         raise ValidationError("Facturación bloqueada.")
+    if expected_version is not None and order.version!=expected_version:
+        raise ValidationError("El pedido cambió. Recargue.")
+    if data["date"]>timezone.localdate():
+        raise ValidationError("La fecha de factura no puede ser futura.")
     obj=InvoiceReference.objects.filter(order=order).first() or InvoiceReference(order=order,user=user)
+    before=snapshot(obj) if obj.pk else None
     for k in ("number","date","notes"):
         setattr(obj,k,data[k])
     obj.user=user
     obj.full_clean()
     obj.save()
-    audit(user,"invoice.reference",obj)
+    order.version+=1
+    order.updated_by=user
+    order.save(update_fields=["version","updated_by","updated_at"])
+    audit(user,"invoice.reference",obj,{"before":before,"after":snapshot(obj)})
     return obj
 
 def stock_plan():

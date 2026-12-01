@@ -36,15 +36,16 @@ def master(request,kind,pk=None):
         if request.method=="POST" and form.is_valid():
             try:
                 with transaction.atomic():
+                    previous=s.snapshot(instance) if instance else None
                     obj=form.save(commit=False)
                     if model==m.Customer and not pk:
                         obj.created_by=request.user
                     obj.full_clean()
                     obj.save()
-                    s.audit(request.user,"master.edit" if pk else "master.create",obj)
+                    s.audit(request.user,"master.edit" if pk else "master.create",obj,{"before":previous,"after":s.snapshot(obj)})
                 messages.success(request,"Registro guardado.")
                 return redirect("master",kind=kind)
-            except (ValidationError,IntegrityError) as error:
+            except (ValidationError,IntegrityError,ValueError) as error:
                 show_error(request,error)
         return render(request,"form.html",{"title":title,"form":form,"back":reverse("master",kwargs={"kind":kind})})
     qs=model.objects.all().order_by("pk")
@@ -85,10 +86,10 @@ def order(request,pk=None):
             f.translate(line)
         if request.method=="POST" and form.is_valid() and lines.is_valid():
             try:
-                result=s.save_order(form.cleaned_data,[r for r in lines.cleaned_data if r and not r.get("DELETE")],request.user,pk,form.cleaned_data.get("version"))
+                result=s.save_order(form.cleaned_data,[r for r in lines.cleaned_data if r and not r.get("DELETE")],request.user,pk,form.cleaned_data.get("version"),form.cleaned_data.get("request_key"))
                 messages.success(request,"Pedido guardado.")
                 return redirect("order",pk=result.pk)
-            except (ValidationError,IntegrityError) as error:
+            except (ValidationError,IntegrityError,ValueError) as error:
                 show_error(request,error)
     elif request.method=="POST":
         messages.error(request,"Información comercial bloqueada.")
@@ -121,9 +122,9 @@ def dispatch(request,pk):
     form=f.DispatchForm(request.POST,instance=obj.dispatch,late=obj.status!="DISPATCH")
     if form.is_valid():
         try:
-            s.save_dispatch(pk,form.cleaned_data,request.user)
+            s.save_dispatch(pk,form.cleaned_data,request.user,int(request.POST.get("version","-1")))
             messages.success(request,"Transporte guardado.")
-        except (ValidationError,IntegrityError) as error:
+        except (ValidationError,IntegrityError,ValueError) as error:
             show_error(request,error)
     else:
         messages.error(request,form.errors.as_text())
@@ -136,9 +137,9 @@ def invoice(request,pk):
     form=f.InvoiceForm(request.POST,instance=m.InvoiceReference.objects.filter(order=obj).first())
     if form.is_valid():
         try:
-            s.save_invoice(pk,form.cleaned_data,request.user)
+            s.save_invoice(pk,form.cleaned_data,request.user,int(request.POST.get("version","-1")))
             messages.success(request,"Factura registrada.")
-        except (ValidationError,IntegrityError) as error:
+        except (ValidationError,IntegrityError,ValueError) as error:
             show_error(request,error)
     else:
         messages.error(request,form.errors.as_text())
@@ -170,7 +171,7 @@ def production(request):
             s.record_production(form.cleaned_data,request.user)
             messages.success(request,"Producción registrada e inventario actualizado.")
             return redirect("production")
-        except (ValidationError,IntegrityError) as error:
+        except (ValidationError,IntegrityError,ValueError) as error:
             show_error(request,error)
     return render(request,"form.html",{"title":"Registrar producción","form":form,"back":reverse("plan")})
 
@@ -182,7 +183,7 @@ def adjust(request):
             s.adjust_stock(**form.cleaned_data,user=request.user)
             messages.success(request,"Movimiento registrado.")
             return redirect("inventory")
-        except (ValidationError,IntegrityError) as error:
+        except (ValidationError,IntegrityError,ValueError) as error:
             show_error(request,error)
     return render(request,"form.html",{"title":"Movimiento de inventario","form":form,"back":reverse("inventory")})
 

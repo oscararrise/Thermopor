@@ -14,3 +14,5 @@
 
 - Campo R. SISTEMA del formato CONTADO queda en blanco hasta definir su significado. Datos corporativos del membrete se toman de la página 7; validar antes de emisión real.
 - Los cálculos monetarios del navegador son orientativos, nunca fuente de verdad.
+
+- Lotes de producción se guardan de forma atómica, en orden de producto, con una fila por SKU y turno. Los reintentos del formulario de pedido conservan el mismo UUID para evitar duplicación. Transporte/factura incrementan versión para evitar escritura obsoleta.

@@ -74,6 +74,7 @@ class Sequence(models.Model):
         return self.name
 
 class Order(models.Model):
+    creation_key = models.UUIDField(null=True,blank=True,unique=True,editable=False)
     number = models.PositiveBigIntegerField(unique=True,editable=False)
     customer = models.ForeignKey("erp.Customer", on_delete=models.PROTECT)
     customer_identification = models.CharField(max_length=40)

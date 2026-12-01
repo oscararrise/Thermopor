@@ -35,6 +35,7 @@ class OperationsTest(TestCase):
         with self.assertRaises(ValidationError):
             self.advance(o,"INVOICED")
         save_invoice(o.pk,dict(number="FV-2-001",date=timezone.localdate(),notes=""),self.user)
+        o.refresh_from_db()
         self.assertEqual(self.advance(o,"INVOICED").status,"INVOICED")
     def test_cancel_and_duplicate(self):
         self.produce()
