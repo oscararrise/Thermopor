@@ -1,0 +1,89 @@
+from io import BytesIO
+from decimal import Decimal
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+from django.core.files.uploadedfile import SimpleUploadedFile
+from openpyxl import Workbook, load_workbook
+from .models import CustomUser, City, Seller, Customer, Product, Order, InventoryMovement, FreightApplication
+from .services import save_order, transition, record_production, save_invoice, save_dispatch
+from .receivables import preview
+
+class IntegrationTests(TestCase):
+    def setUp(self):
+        self.user=CustomUser.objects.create_user(username="integration",password="example-strong-password")
+        self.city=City.objects.create(name="Cali",department="Valle")
+        self.seller=Seller.objects.create(name="Demo vendedor")
+        self.customer=Customer.objects.create(identification="00001",name="Demo cliente",address="Demo",city=self.city,seller=self.seller,created_by=self.user)
+        self.product=Product.objects.create(name="Demo producto",list_price=5000,vat_rate=19)
+        self.client.force_login(self.user,backend="django.contrib.auth.backends.ModelBackend")
+    def new_order(self):
+        return save_order(dict(customer=self.customer,delivery_address="Demo",delivery_city=self.city,phone="",contact="",seller=self.seller,purchase_order="",notes="",includes_vat=True,remittance_mode="BRANDED"),[dict(product=self.product,packages=1,quantity=10,unit_price=Decimal("5000"))],self.user)
+    def advance(self,o,state):
+        o.refresh_from_db()
+        return transition(o.pk,state,self.user,o.version)
+    def invoiced(self):
+        o=self.new_order()
+        record_production(dict(date=timezone.localdate(),shift=1,product=self.product,quantity=10,notes=""),self.user)
+        o=self.advance(o,"PRODUCTION")
+        o=self.advance(o,"DISPATCH")
+        save_dispatch(o.pk,dict(freight_total=Decimal("1500"),freight_thermopor=Decimal("1000")),self.user)
+        o=self.advance(o,"BILLING")
+        save_invoice(o.pk,dict(number="FV-2-001",date=timezone.localdate(),notes=""),self.user)
+        return self.advance(o,"INVOICED")
+    def excel(self,rows):
+        wb=Workbook()
+        ws=wb.active
+        ws.append(["Identificación","Documento","Total cartera"])
+        for r in rows: ws.append(r)
+        out=BytesIO()
+        wb.save(out)
+        return out.getvalue()
+    def upload(self,raw):
+        return SimpleUploadedFile("cartera.xlsx",raw,content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    def test_pages_and_exports(self):
+        for name in ("dashboard","orders","order_new","production","plan","inventory","reports","reconcile","analytics","operations_analytics","audit_log"):
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code,200)
+        for kind in ("clientes","productos","vendedores","ciudades","direcciones"):
+            self.assertEqual(self.client.get(reverse("master",args=[kind])).status_code,200)
+        for report in ("plan","stock","client","seller","state","clientstate","month","shift","movement","dispatch","cancel","incomplete"):
+            response=self.client.get(reverse("reports"),{"report":report,"export":"xlsx"})
+            self.assertEqual(response.status_code,200,report)
+            self.assertEqual(load_workbook(BytesIO(response.content)).sheetnames,["Reporte","Filtros","Totales"])
+    def test_order_form_and_auth(self):
+        url=reverse("order_new")
+        data={"customer":self.customer.pk,"delivery_address":"Demo","delivery_city":self.city.pk,"seller":self.seller.pk,"includes_vat":"on","remittance_mode":"BRANDED","lines-TOTAL_FORMS":1,"lines-INITIAL_FORMS":0,"lines-MIN_NUM_FORMS":1,"lines-MAX_NUM_FORMS":100,"lines-0-product":self.product.pk,"lines-0-packages":1,"lines-0-quantity":10,"lines-0-unit_price":"5000"}
+        response=self.client.post(url,data)
+        self.assertEqual(response.status_code,302)
+        order=Order.objects.get()
+        self.assertEqual(order.total,Decimal("59500"))
+        self.assertEqual(self.client.get(reverse("order",args=[order.pk])).status_code,200)
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code,302)
+    def test_receivable_preview_and_export(self):
+        self.invoiced()
+        raw=self.excel([("00001","FV-2-001",5000),("00001","FV-2-999",2000)])
+        header,rows=preview(raw)
+        self.assertTrue(rows[0]["eligible"])
+        self.assertFalse(rows[1]["eligible"])
+        response=self.client.post(reverse("reconcile"),{"action":"preview","file":self.upload(raw)})
+        self.assertEqual(response.status_code,200)
+        token=response.context["token"]
+        response=self.client.post(reverse("reconcile"),{"action":"export","file":self.upload(raw),"token":token,"confirm":[2]})
+        self.assertEqual(response.status_code,200)
+        self.assertIn("spreadsheetml",response["Content-Type"])
+        self.assertEqual(FreightApplication.objects.count(),1)
+        output=load_workbook(BytesIO(response.content))
+        self.assertEqual(output.active.cell(2,8).value,4000)
+        self.assertFalse(preview(raw)[1][0]["eligible"])
+    def test_duplicate_negative_and_mismatch(self):
+        self.invoiced()
+        for rows in [[("00001","FV-2-001",5000),("00001","FV-2-001",5000)],[("00001","FV-2-001",-1)],[("00002","FV-2-001",5000)]]:
+            self.assertTrue(all(not r["eligible"] for r in preview(self.excel(rows))[1]))
+    def test_remittance_read_only(self):
+        o=self.invoiced()
+        count=InventoryMovement.objects.count()
+        self.assertContains(self.client.get(reverse("remittance",args=[o.pk])),"logo2.webp")
+        self.client.get(reverse("remittance",args=[o.pk]))
+        self.assertEqual(InventoryMovement.objects.count(),count)

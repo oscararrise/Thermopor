@@ -1,5 +1,8 @@
-# Estado de implementación
-- Modelos, migración inicial y servicios transaccionales escritos. CI del commit cc3dc9c terminó correctamente.
-- Interfaz inicial de catálogos, pedidos, producción, inventario, transporte, factura, remisión y dashboard publicada; pruebas de interfaz pendientes.
-- Reportes ORM y exportación Excel, conciliación SIIGO con revisión manual publicados; pruebas específicas pendientes.
-- Pendientes: logo, formatos exactos de remisión, Tailwind/HTMX/Chart.js, analytics visuales completos, pruebas Playwright, seguridad de login, concurrencia real, auditoría de cambios detallada, filtros y trazabilidad completa. No apto para producción.
+# Estado
+Código de desarrollo publicado, no versión productiva.
+- Modelos, migración, servicios y flujo base: CI anterior aprobado en SQLite y PostgreSQL.
+- Interfaz Django, catálogos, pedido, producción, inventario, transporte, factura, remisión, logo, dashboard comercial/operativo, reportes y cartera: escritos.
+- Protección de acceso mediante Axes, auditoría consultable, seed sintético, reconciliación de inventario, scripts Windows/Linux y build frontend: escritos.
+- Pruebas de integración y navegador incorporadas; verificar GitHub Actions para resultado del último commit.
+- Pendientes de validación empresarial: tratamiento fiscal, R. SISTEMA, consecutivo de migración, reapertura de fletes, despachos parciales.
+- Pendientes técnicos: confirmar resultados de pruebas nuevas, cobertura de concurrencia real, importación de históricos, producción multi-producto en una sola operación, auditoría de cambios antes/después completa y diseño final revisado por usuarios.
