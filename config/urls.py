@@ -2,6 +2,8 @@ from django.contrib import admin
 from django.contrib.auth import views as auth
 from django.urls import path
 from apps.erp import views as v
+from apps.erp.reports import reports
+from apps.erp.receivable_views import reconcile
 urlpatterns=[
     path("admin/",admin.site.urls),
     path("login/",auth.LoginView.as_view(),name="login"),
@@ -24,4 +26,6 @@ urlpatterns=[
     path("plan/",v.plan,name="plan"),
     path("inventario/",v.inventory,name="inventory"),
     path("inventario/ajuste/",v.adjust,name="adjust"),
+    path("reportes/",reports,name="reports"),
+    path("cartera/",reconcile,name="reconcile"),
 ]
