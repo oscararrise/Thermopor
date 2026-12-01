@@ -45,7 +45,7 @@ def dashboard(request):
         ("Para despachar",counts.get("DISPATCH",0),"dispatch","Con inventario reservado",reverse("orders")+"?state=DISPATCH"),
         ("Para facturar",counts.get("BILLING",0),"billing","Despachados sin cierre",reverse("orders")+"?state=BILLING"),
     ]
-    return render(request,"dashboard.html",{"cards":cards,"priority":priority,"charts":charts,
+    return render(request,"dashboard.html",{"cards":cards,"secondary_cards":cards[:1]+cards[4:],"priority":priority,"charts":charts,
         "orders":orders.select_related("seller").order_by("-created_at")[:6],"today":today,
         "shortages":sum(x["pending"]>0 for x in plan),"units_pending":sum(x["pending"] for x in plan)})
 
@@ -76,7 +76,8 @@ def master(request,kind,pk=None):
     related={"clientes":("city","seller"),"direcciones":("customer","city"),"vendedores":("user",)}
     if kind in related:
         qs=qs.select_related(*related[kind])
-    counts=qs.aggregate(total=Count("pk"),active=Count("pk",filter=Q(active=True)),inactive=Count("pk",filter=Q(active=False)))
+    counts=qs.aggregate(total=Count("pk"),enabled_count=Count("pk",filter=Q(active=True)))
+    counts={"total":counts["total"],"active":counts["enabled_count"],"inactive":counts["total"]-counts["enabled_count"]}
     q=request.GET.get("q","").strip()
     if q:
         if model==m.Customer:
