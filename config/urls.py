@@ -4,6 +4,7 @@ from django.urls import path
 from apps.erp import views as v
 from apps.erp.reports import reports
 from apps.erp.receivable_views import reconcile
+from apps.erp.analytics import analytics, operations_analytics, audit_log
 urlpatterns=[
     path("admin/",admin.site.urls),
     path("login/",auth.LoginView.as_view(),name="login"),
@@ -28,4 +29,7 @@ urlpatterns=[
     path("inventario/ajuste/",v.adjust,name="adjust"),
     path("reportes/",reports,name="reports"),
     path("cartera/",reconcile,name="reconcile"),
+    path("analytics/comercial/",analytics,name="analytics"),
+    path("analytics/operaciones/",operations_analytics,name="operations_analytics"),
+    path("auditoria/",audit_log,name="audit_log"),
 ]

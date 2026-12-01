@@ -8,3 +8,5 @@ media/
 *.xlsx
 *.docx
 node_modules/
+static/vendor/
+playwright-report/

@@ -7,3 +7,7 @@
 - Un registro de producción por producto/fecha/turno. Correcciones por movimientos auditados.
 - Monolito con un app inicial de dominio; módulos por archivos y posterior separación si aporta valor.
 - Repositorio público: no incluir PII ni archivos reales.
+
+- Django Axes con bloqueo temporal de intentos por usuario/IP. Validar IP real si se instala proxy inverso; no confiar en encabezados arbitrarios.
+- Gráficos Chart.js y Tailwind se construyen localmente con npm; la aplicación mantiene CSS y datos legibles si no se construyen.
+- Cartera bloquea reexportación automática de flete ya confirmado; no equivale a pago. Reapertura/reversión requiere revisión contable.

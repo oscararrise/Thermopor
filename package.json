@@ -1,0 +1,16 @@
+{
+  "name": "thermopor-frontend",
+  "private": true,
+  "scripts": {
+    "build": "node frontend/build.mjs && tailwindcss -i frontend/input.css -o static/vendor/tailwind.css --minify"
+  },
+  "dependencies": {
+    "chart.js": "4.4.8",
+    "htmx.org": "2.0.4",
+    "lucide-static": "0.468.0"
+  },
+  "devDependencies": {
+    "tailwindcss": "4.1.13",
+    "@tailwindcss/cli": "4.1.13"
+  }
+}

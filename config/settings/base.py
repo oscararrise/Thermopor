@@ -27,3 +27,16 @@ LOGIN_URL="login"
 LOGIN_REDIRECT_URL="dashboard"
 LOGOUT_REDIRECT_URL="login"
 DATA_UPLOAD_MAX_MEMORY_SIZE=6*1024*1024
+
+INSTALLED_APPS += ["axes"]
+MIDDLEWARE += ["axes.middleware.AxesMiddleware"]
+AUTHENTICATION_BACKENDS = ["axes.backends.AxesStandaloneBackend","django.contrib.auth.backends.ModelBackend"]
+AXES_FAILURE_LIMIT = 5
+AXES_COOLOFF_TIME = 1
+AXES_LOCKOUT_PARAMETERS = [["username","ip_address"]]
+AXES_RESET_ON_SUCCESS = True
+AXES_ENABLE_ACCESS_FAILURE_LOG = True
+AXES_LOCKOUT_TEMPLATE = "registration/locked.html"
+FILE_UPLOAD_MAX_MEMORY_SIZE = 6*1024*1024
+SESSION_COOKIE_HTTPONLY = True
+X_FRAME_OPTIONS = "DENY"
