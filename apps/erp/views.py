@@ -64,16 +64,23 @@ def master(request,kind,pk=None):
             except (ValidationError,IntegrityError,ValueError) as error:
                 show_error(request,error)
         return render(request,"form.html",{"title":title,"form":form,"back":reverse("master",kwargs={"kind":kind})})
-    qs=model.objects.all().order_by("pk")
+    qs=model.objects.all().order_by("name" if kind!="direcciones" else "address","pk")
+    related={"clientes":("city","seller"),"direcciones":("customer","city"),"vendedores":("user",)}
+    if kind in related:
+        qs=qs.select_related(*related[kind])
+    counts=qs.aggregate(total=Count("pk"),active=Count("pk",filter=Q(active=True)),inactive=Count("pk",filter=Q(active=False)))
     q=request.GET.get("q","").strip()
     if q:
         if model==m.Customer:
-            qs=qs.filter(Q(name__icontains=q)|Q(identification__icontains=q))
+            qs=qs.filter(Q(name__icontains=q)|Q(identification__icontains=q)|Q(city__name__icontains=q)|Q(seller__name__icontains=q))
         elif model==m.DeliveryAddress:
-            qs=qs.filter(address__icontains=q)
+            qs=qs.filter(Q(address__icontains=q)|Q(customer__name__icontains=q)|Q(city__name__icontains=q))
         else:
             qs=qs.filter(name__icontains=q)
-    return render(request,"master.html",{"title":title,"kind":kind,"page":Paginator(qs,25).get_page(request.GET.get("page")),"q":q})
+    active=request.GET.get("active","")
+    if active in ("1","0"):
+        qs=qs.filter(active=active=="1")
+    return render(request,"master.html",{"title":title,"kind":kind,"page":Paginator(qs,25).get_page(request.GET.get("page")),"q":q,"active":active,"counts":counts})
 
 @login_required
 def orders(request):
