@@ -1,8 +1,27 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth
 from django.urls import path
-from django.views.generic import TemplateView
-from django.contrib.auth.mixins import LoginRequiredMixin
-class Dashboard(LoginRequiredMixin,TemplateView):
-    template_name="dashboard.html"
-urlpatterns=[path("admin/",admin.site.urls),path("login/",auth.LoginView.as_view(),name="login"),path("logout/",auth.LogoutView.as_view(),name="logout"),path("",Dashboard.as_view(),name="dashboard")]
+from apps.erp import views as v
+urlpatterns=[
+    path("admin/",admin.site.urls),
+    path("login/",auth.LoginView.as_view(),name="login"),
+    path("logout/",auth.LogoutView.as_view(),name="logout"),
+    path("password/",auth.PasswordChangeView.as_view(),name="password_change"),
+    path("password/done/",auth.PasswordChangeDoneView.as_view(),name="password_change_done"),
+    path("",v.dashboard,name="dashboard"),
+    path("maestros/<str:kind>/",v.master,name="master"),
+    path("maestros/<str:kind>/<int:pk>/",v.master,name="master_edit"),
+    path("pedidos/",v.orders,name="orders"),
+    path("pedidos/nuevo/",v.order,name="order_new"),
+    path("pedidos/<int:pk>/",v.order,name="order"),
+    path("pedidos/<int:pk>/estado/",v.change_state,name="change_state"),
+    path("pedidos/<int:pk>/transporte/",v.dispatch,name="dispatch"),
+    path("pedidos/<int:pk>/factura/",v.invoice,name="invoice"),
+    path("pedidos/<int:pk>/remision/",v.remittance,name="remittance"),
+    path("datos/cliente/<int:pk>/",v.customer_defaults,name="customer_defaults"),
+    path("datos/precio/",v.price,name="price"),
+    path("produccion/",v.production,name="production"),
+    path("plan/",v.plan,name="plan"),
+    path("inventario/",v.inventory,name="inventory"),
+    path("inventario/ajuste/",v.adjust,name="adjust"),
+]

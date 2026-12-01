@@ -1,0 +1,195 @@
+import uuid
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Sum, Q
+from django.http import JsonResponse, Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+from . import forms as f, models as m, services as s
+
+MASTER={"clientes":(m.Customer,f.CustomerForm,"Clientes"),"productos":(m.Product,f.ProductForm,"Productos"),"vendedores":(m.Seller,f.SellerForm,"Vendedores"),"ciudades":(m.City,f.CityForm,"Ciudades"),"direcciones":(m.DeliveryAddress,f.AddressForm,"Direcciones")}
+def show_error(request,error):
+    messages.error(request,"; ".join(error.messages) if isinstance(error,ValidationError) else "Conflicto de datos. Verifique y vuelva a intentar.")
+
+@login_required
+def dashboard(request):
+    orders=m.Order.objects.all()
+    counts={x["status"]:x["n"] for x in orders.values("status").annotate(n=Count("pk"))}
+    plan=s.stock_plan()
+    month=timezone.localdate().replace(day=1)
+    cards=[("Pedidos activos",sum(counts.get(x,0) for x in s.NEXT),"orders"),("Para producción",counts.get("PRODUCTION",0),"plan"),("Para despachar",counts.get("DISPATCH",0),"orders"),("Para facturar",counts.get("BILLING",0),"orders"),("Ventas facturadas del mes",orders.filter(status="INVOICED",invoice__date__gte=month,invoice__date__lte=timezone.localdate()).aggregate(v=Sum("total"))["v"] or 0,"orders"),("Unidades por producir",sum(x["pending"] for x in plan),"plan"),("Producción hoy",m.ProductionRecord.objects.filter(date=timezone.localdate()).aggregate(v=Sum("quantity"))["v"] or 0,"production"),("Productos con faltantes",sum(x["pending"]>0 for x in plan),"plan")]
+    return render(request,"dashboard.html",{"cards":cards,"orders":orders.select_related("seller").order_by("-created_at")[:10]})
+
+@login_required
+def master(request,kind,pk=None):
+    if kind not in MASTER:
+        raise Http404
+    model,cls,title=MASTER[kind]
+    if pk is not None or request.GET.get("new") or request.method=="POST":
+        instance=get_object_or_404(model,pk=pk) if pk else None
+        form=f.translate(cls(request.POST if request.method=="POST" else None,instance=instance))
+        if request.method=="POST" and form.is_valid():
+            try:
+                with transaction.atomic():
+                    obj=form.save(commit=False)
+                    if model==m.Customer and not pk:
+                        obj.created_by=request.user
+                    obj.full_clean()
+                    obj.save()
+                    s.audit(request.user,"master.edit" if pk else "master.create",obj)
+                messages.success(request,"Registro guardado.")
+                return redirect("master",kind=kind)
+            except (ValidationError,IntegrityError) as error:
+                show_error(request,error)
+        return render(request,"form.html",{"title":title,"form":form,"back":reverse("master",kwargs={"kind":kind})})
+    qs=model.objects.all().order_by("pk")
+    q=request.GET.get("q","").strip()
+    if q:
+        if model==m.Customer:
+            qs=qs.filter(Q(name__icontains=q)|Q(identification__icontains=q))
+        elif model==m.DeliveryAddress:
+            qs=qs.filter(address__icontains=q)
+        else:
+            qs=qs.filter(name__icontains=q)
+    return render(request,"master.html",{"title":title,"kind":kind,"page":Paginator(qs,25).get_page(request.GET.get("page")),"q":q})
+
+@login_required
+def orders(request):
+    qs=m.Order.objects.select_related("seller").order_by("-created_at")
+    state=request.GET.get("state","")
+    q=request.GET.get("q","")
+    if state in dict(m.STATUS_CHOICES):
+        qs=qs.filter(status=state)
+    if q:
+        query=Q(customer_name__icontains=q)|Q(customer_identification__icontains=q)
+        if q.isdecimal() and len(q)<=18:
+            query|=Q(number=int(q))
+        qs=qs.filter(query)
+    return render(request,"orders.html",{"page":Paginator(qs,25).get_page(request.GET.get("page")),"states":m.STATUS_CHOICES,"state":state,"q":q})
+
+@login_required
+def order(request,pk=None):
+    obj=get_object_or_404(m.Order,pk=pk) if pk else None
+    editable=not obj or obj.status in ("ORDER","PRODUCTION")
+    form=lines=None
+    if editable:
+        form=f.translate(f.OrderForm(request.POST if request.method=="POST" else None,instance=obj))
+        initial=list(obj.items.values("product","packages","quantity","unit_price")) if obj else []
+        lines=f.Lines(request.POST if request.method=="POST" else None,initial=initial,prefix="lines")
+        for line in lines:
+            f.translate(line)
+        if request.method=="POST" and form.is_valid() and lines.is_valid():
+            try:
+                result=s.save_order(form.cleaned_data,[r for r in lines.cleaned_data if r and not r.get("DELETE")],request.user,pk,form.cleaned_data.get("version"))
+                messages.success(request,"Pedido guardado.")
+                return redirect("order",pk=result.pk)
+            except (ValidationError,IntegrityError) as error:
+                show_error(request,error)
+    elif request.method=="POST":
+        messages.error(request,"Información comercial bloqueada.")
+    dispatch_form=invoice_form=None
+    if obj and obj.status in ("DISPATCH","BILLING","INVOICED"):
+        dispatch_form=f.translate(f.DispatchForm(instance=obj.dispatch,late=obj.status!="DISPATCH"))
+    if obj and obj.status=="BILLING":
+        invoice_form=f.translate(f.InvoiceForm(instance=m.InvoiceReference.objects.filter(order=obj).first()))
+    labels=dict(m.STATUS_CHOICES)
+    return render(request,"order.html",{"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj else None,"cancel":obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING"),"states":m.STATUS_CHOICES})
+
+@login_required
+@require_POST
+def change_state(request,pk):
+    get_object_or_404(m.Order,pk=pk)
+    try:
+        s.transition(pk,request.POST.get("target"),request.user,int(request.POST.get("version","-1")),request.POST.get("reason",""))
+        messages.success(request,"Estado actualizado.")
+    except (ValidationError,IntegrityError,ValueError) as error:
+        show_error(request,error)
+    return redirect("order",pk=pk)
+
+@login_required
+@require_POST
+def dispatch(request,pk):
+    obj=get_object_or_404(m.Order,pk=pk)
+    if obj.status not in ("DISPATCH","BILLING","INVOICED"):
+        messages.error(request,"Transporte bloqueado.")
+        return redirect("order",pk=pk)
+    form=f.DispatchForm(request.POST,instance=obj.dispatch,late=obj.status!="DISPATCH")
+    if form.is_valid():
+        try:
+            s.save_dispatch(pk,form.cleaned_data,request.user)
+            messages.success(request,"Transporte guardado.")
+        except (ValidationError,IntegrityError) as error:
+            show_error(request,error)
+    else:
+        messages.error(request,form.errors.as_text())
+    return redirect("order",pk=pk)
+
+@login_required
+@require_POST
+def invoice(request,pk):
+    obj=get_object_or_404(m.Order,pk=pk)
+    form=f.InvoiceForm(request.POST,instance=m.InvoiceReference.objects.filter(order=obj).first())
+    if form.is_valid():
+        try:
+            s.save_invoice(pk,form.cleaned_data,request.user)
+            messages.success(request,"Factura registrada.")
+        except (ValidationError,IntegrityError) as error:
+            show_error(request,error)
+    else:
+        messages.error(request,form.errors.as_text())
+    return redirect("order",pk=pk)
+
+@login_required
+def customer_defaults(request,pk):
+    c=get_object_or_404(m.Customer,pk=pk,active=True)
+    return JsonResponse(dict(address=c.address,city=c.city_id,phone=c.phone,contact=c.contact,seller=c.seller_id,identification=c.identification))
+@login_required
+def price(request):
+    try:
+        customer=int(request.GET.get("customer",""))
+        product=int(request.GET.get("product",""))
+    except ValueError:
+        return JsonResponse({"error":"Selección inválida"},status=400)
+    c=get_object_or_404(m.Customer,pk=customer)
+    p=get_object_or_404(m.Product,pk=product)
+    return JsonResponse(dict(price=str(s.suggest_price(c,p)),vat_rate=str(p.vat_rate)))
+
+@login_required
+def production(request):
+    form=f.translate(f.ProductionForm(request.POST if request.method=="POST" else None,initial={"date":timezone.localdate()}))
+    if request.method=="POST" and form.is_valid():
+        try:
+            s.record_production(form.cleaned_data,request.user)
+            messages.success(request,"Producción registrada e inventario actualizado.")
+            return redirect("production")
+        except (ValidationError,IntegrityError) as error:
+            show_error(request,error)
+    return render(request,"form.html",{"title":"Registrar producción","form":form,"back":reverse("plan")})
+
+@login_required
+def adjust(request):
+    form=f.translate(f.AdjustmentForm(request.POST if request.method=="POST" else None,initial={"request_key":uuid.uuid4()}))
+    if request.method=="POST" and form.is_valid():
+        try:
+            s.adjust_stock(**form.cleaned_data,user=request.user)
+            messages.success(request,"Movimiento registrado.")
+            return redirect("inventory")
+        except (ValidationError,IntegrityError) as error:
+            show_error(request,error)
+    return render(request,"form.html",{"title":"Movimiento de inventario","form":form,"back":reverse("inventory")})
+
+@login_required
+def plan(request):
+    return render(request,"stock.html",{"title":"Plan de producción","rows":s.stock_plan()})
+@login_required
+def inventory(request):
+    return render(request,"stock.html",{"title":"Inventario","rows":s.stock_plan(),"inventory":True})
+@login_required
+def remittance(request,pk):
+    obj=get_object_or_404(m.Order,pk=pk,status__in=["DISPATCH","BILLING","INVOICED"])
+    return render(request,"remittance.html",{"order":obj})
