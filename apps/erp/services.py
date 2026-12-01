@@ -1,0 +1,238 @@
+from collections import Counter
+from decimal import Decimal, ROUND_HALF_UP
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import F, Sum
+from django.utils import timezone
+from .models import (AuditLog, Dispatch, InventoryBalance, InventoryMovement,
+    InventoryReservation, InvoiceReference, Order, OrderItem, OrderStatusHistory,
+    Product, ProductionRecord, Sequence, Warehouse)
+
+def money(value):
+    return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+def audit(user, action, obj, details=None):
+    AuditLog.objects.create(user=user, action=action, entity=obj._meta.model_name,
+                            entity_id=str(obj.pk), details=details or {})
+
+def lock_balance(product_id):
+    Product.objects.select_for_update().get(pk=product_id)
+    warehouse, _ = Warehouse.objects.get_or_create(name="Principal")
+    obj, _ = InventoryBalance.objects.get_or_create(warehouse=warehouse, product_id=product_id)
+    return InventoryBalance.objects.select_for_update().get(pk=obj.pk)
+
+def movement(balance, quantity, kind, user, reference, reason=""):
+    if not quantity or balance.physical + quantity < balance.reserved:
+        raise ValidationError("Movimiento incompatible con existencias o reservas.")
+    InventoryMovement.objects.create(warehouse=balance.warehouse, product=balance.product,
+        quantity=quantity, kind=kind, user=user, reference=reference, reason=reason)
+    balance.physical += quantity
+    balance.save(update_fields=["physical"])
+
+@transaction.atomic
+def record_production(data, user):
+    product = data["product"]
+    if not product.active or data["date"] > timezone.localdate():
+        raise ValidationError("Producto inactivo o fecha futura.")
+    balance = lock_balance(product.pk)
+    obj = ProductionRecord(user=user, **data)
+    obj.full_clean()
+    obj.save()
+    movement(balance, obj.quantity, "PRODUCTION", user, f"production:{obj.pk}")
+    audit(user, "production.record", obj)
+    return obj
+
+@transaction.atomic
+def adjust_stock(product, quantity, kind, reason, user, request_key):
+    if kind not in ("INITIAL","ADJUSTMENT","RETURN") or not reason.strip():
+        raise ValidationError("Tipo o motivo inválido.")
+    if kind in ("INITIAL","RETURN") and quantity <= 0:
+        raise ValidationError("La entrada debe ser positiva.")
+    balance = lock_balance(product.pk)
+    key = f"manual:{request_key}"
+    previous = InventoryMovement.objects.filter(reference=key).first()
+    if previous:
+        if (previous.product_id,previous.quantity,previous.kind,previous.user_id)!=(product.pk,quantity,kind,user.pk):
+            raise ValidationError("Identificador reutilizado.")
+        return previous
+    if kind=="INITIAL" and InventoryMovement.objects.filter(product=product,warehouse=balance.warehouse).exists():
+        raise ValidationError("El producto ya tiene movimientos.")
+    movement(balance,quantity,kind,user,key,reason)
+    obj=InventoryMovement.objects.get(reference=key)
+    audit(user,"inventory.adjust",obj)
+    return obj
+
+def suggest_price(customer, product, exclude_order=None):
+    qs=OrderItem.objects.filter(order__customer=customer,product=product).exclude(order__status="CANCELLED")
+    if exclude_order:
+        qs=qs.exclude(order_id=exclude_order)
+    price=qs.order_by("-order__created_at","-pk").values_list("unit_price",flat=True).first()
+    return product.list_price if price is None else price
+
+@transaction.atomic
+def save_order(data, rows, user, order_id=None, expected_version=None):
+    if not rows:
+        raise ValidationError("Agregue al menos un producto.")
+    customer=data["customer"]
+    if not order_id:
+        if not customer.active:
+            raise ValidationError("Cliente inactivo.")
+        seq,_=Sequence.objects.get_or_create(name="order")
+        seq=Sequence.objects.select_for_update().get(pk=seq.pk)
+        order=Order(number=seq.next_value,created_by=user,updated_by=user)
+        Sequence.objects.filter(pk=seq.pk).update(next_value=F("next_value")+1)
+    else:
+        order=Order.objects.select_for_update().get(pk=order_id)
+        if expected_version!=order.version:
+            raise ValidationError("El pedido cambió. Recargue.")
+        if order.status not in ("ORDER","PRODUCTION"):
+            raise ValidationError("Información comercial bloqueada.")
+        if order.status=="PRODUCTION" and order.customer_id!=customer.pk:
+            raise ValidationError("Cliente bloqueado en producción.")
+        if order.customer_id!=customer.pk and not customer.active:
+            raise ValidationError("Cliente inactivo.")
+    old={x.product_id:x for x in order.items.all()} if order.pk else {}
+    if not order.pk or order.customer_id!=customer.pk:
+        order.customer_identification=customer.identification
+        order.customer_name=customer.name
+    for field in ("customer","delivery_address","delivery_city","phone","contact","seller","purchase_order","notes","includes_vat","remittance_mode"):
+        setattr(order,field,data[field])
+    order.updated_by=user
+    order.version+=1
+    order.subtotal=order.vat=order.total=Decimal(0)
+    lines=[]
+    seen=set()
+    for row in rows:
+        p=row["product"]
+        if p.pk in seen:
+            raise ValidationError("Consolide las filas del mismo producto.")
+        seen.add(p.pk)
+        prior=old.get(p.pk)
+        if not p.active and not prior:
+            raise ValidationError("Producto inactivo.")
+        price=row["unit_price"]
+        rate=prior.vat_rate if prior else p.vat_rate
+        subtotal=money(price*row["quantity"])
+        vat=money(subtotal*rate/100) if order.includes_vat else Decimal(0)
+        line=OrderItem(order=order,product=p,product_code=prior.product_code if prior else str(p.code),
+            product_name=prior.product_name if prior else p.name,quantity=row["quantity"],packages=row["packages"],
+            unit_price=price,vat_rate=rate,subtotal=subtotal,vat=vat,total=subtotal+vat)
+        line.full_clean(exclude=["order"])
+        lines.append(line)
+        order.subtotal+=subtotal
+        order.vat+=vat
+    order.total=order.subtotal+order.vat
+    order.full_clean()
+    is_new=not order.pk
+    order.save()
+    order.items.all().delete()
+    for line in lines:
+        line.order=order
+    OrderItem.objects.bulk_create(lines)
+    if is_new:
+        OrderStatusHistory.objects.create(order=order,previous="",current=order.status,user=user)
+    audit(user,"order.create" if is_new else "order.edit",order,{"version":order.version,"total":str(order.total)})
+    return order
+
+NEXT={"ORDER":"PRODUCTION","PRODUCTION":"DISPATCH","DISPATCH":"BILLING","BILLING":"INVOICED"}
+BACK={"PRODUCTION":"ORDER","DISPATCH":"PRODUCTION"}
+
+@transaction.atomic
+def transition(order_id,target,user,expected_version,reason=""):
+    order=Order.objects.select_for_update().get(pk=order_id)
+    previous=order.status
+    if expected_version!=order.version:
+        raise ValidationError("El pedido cambió. Recargue.")
+    backwards=BACK.get(previous)==target
+    cancel=target=="CANCELLED" and previous in ("ORDER","PRODUCTION","DISPATCH","BILLING")
+    if NEXT.get(previous)!=target and not backwards and not cancel:
+        raise ValidationError("Transición no permitida.")
+    if (backwards or cancel) and not reason.strip():
+        raise ValidationError("Indique el motivo.")
+    if previous=="PRODUCTION" and target=="DISPATCH":
+        demand=Counter()
+        for item in order.items.all():
+            demand[item.product_id]+=item.quantity
+        if not demand:
+            raise ValidationError("Pedido vacío.")
+        for product_id,count in sorted(demand.items()):
+            balance=lock_balance(product_id)
+            if balance.physical-balance.reserved<count:
+                raise ValidationError(f"Inventario insuficiente: {balance.product}.")
+            balance.reserved+=count
+            balance.save(update_fields=["reserved"])
+            InventoryReservation.objects.create(order=order,product_id=product_id,warehouse=balance.warehouse,quantity=count)
+        Dispatch.objects.get_or_create(order=order,defaults={"user":user})
+    if previous=="DISPATCH":
+        reservations=list(order.reservations.filter(active=True).order_by("product_id"))
+        if target=="BILLING" and not reservations:
+            raise ValidationError("No hay reservas.")
+        for reservation in reservations:
+            balance=lock_balance(reservation.product_id)
+            if balance.reserved<reservation.quantity:
+                raise ValidationError("Reserva inconsistente.")
+            balance.reserved-=reservation.quantity
+            balance.save(update_fields=["reserved"])
+            if target=="BILLING":
+                movement(balance,-reservation.quantity,"DISPATCH",user,f"dispatch:{order.pk}:{reservation.product_id}")
+            reservation.active=False
+            reservation.save(update_fields=["active"])
+        if target=="BILLING":
+            dispatch=order.dispatch
+            dispatch.actual_date=timezone.localdate()
+            dispatch.user=user
+            dispatch.save(update_fields=["actual_date","user"])
+    if target=="INVOICED" and not InvoiceReference.objects.filter(order=order).exists():
+        raise ValidationError("Registre la factura externa antes de cerrar.")
+    order.status=target
+    order.updated_by=user
+    order.version+=1
+    order.save(update_fields=["status","updated_by","version","updated_at"])
+    OrderStatusHistory.objects.create(order=order,previous=previous,current=target,user=user,reason=reason)
+    audit(user,"order.transition",order,{"from":previous,"to":target,"reason":reason})
+    return order
+
+@transaction.atomic
+def save_dispatch(order_id,data,user):
+    order=Order.objects.select_for_update().get(pk=order_id)
+    if order.status not in ("DISPATCH","BILLING","INVOICED"):
+        raise ValidationError("Transporte bloqueado.")
+    obj=Dispatch.objects.get(order=order)
+    allowed=("driver","driver_id_number","phone","plate","notes")
+    if order.status=="DISPATCH":
+        allowed+=("planned_date","freight_total","freight_thermopor")
+    for k,v in data.items():
+        if k in allowed:
+            setattr(obj,k,v)
+    obj.user=user
+    obj.full_clean()
+    obj.save()
+    audit(user,"dispatch.edit",obj)
+    return obj
+
+@transaction.atomic
+def save_invoice(order_id,data,user):
+    order=Order.objects.select_for_update().get(pk=order_id)
+    if order.status!="BILLING":
+        raise ValidationError("Facturación bloqueada.")
+    obj=InvoiceReference.objects.filter(order=order).first() or InvoiceReference(order=order,user=user)
+    for k in ("number","date","notes"):
+        setattr(obj,k,data[k])
+    obj.user=user
+    obj.full_clean()
+    obj.save()
+    audit(user,"invoice.reference",obj)
+    return obj
+
+def stock_plan():
+    demand=dict(OrderItem.objects.filter(order__status="PRODUCTION").values("product_id").annotate(n=Sum("quantity")).values_list("product_id","n"))
+    balances={x.product_id:x for x in InventoryBalance.objects.filter(warehouse__name="Principal")}
+    result=[]
+    for product in Product.objects.order_by("name"):
+        b=balances.get(product.pk)
+        physical=b.physical if b else 0
+        reserved=b.reserved if b else 0
+        required=demand.get(product.pk,0)
+        available=physical-reserved
+        result.append(dict(product=product,physical=physical,reserved=reserved,available=available,required=required,pending=max(0,required-available)))
+    return result
