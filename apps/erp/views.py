@@ -147,7 +147,7 @@ def invoice(request,pk):
 @login_required
 def customer_defaults(request,pk):
     c=get_object_or_404(m.Customer,pk=pk,active=True)
-    return JsonResponse(dict(address=c.address,city=c.city_id,phone=c.phone,contact=c.contact,seller=c.seller_id,identification=c.identification))
+    return JsonResponse(dict(address=c.address,city=c.city_id,phone=c.phone,contact=c.contact,seller=c.seller_id,identification=c.identification,addresses=list(c.addresses.filter(active=True).values("id","address","city_id","phone","contact"))))
 @login_required
 def price(request):
     try:
@@ -157,7 +157,10 @@ def price(request):
         return JsonResponse({"error":"Selección inválida"},status=400)
     c=get_object_or_404(m.Customer,pk=customer)
     p=get_object_or_404(m.Product,pk=product)
-    return JsonResponse(dict(price=str(s.suggest_price(c,p)),vat_rate=str(p.vat_rate)))
+    order_id=request.GET.get("order")
+    order_id=int(order_id) if order_id and order_id.isdecimal() and len(order_id)<=18 else None
+    old=m.OrderItem.objects.filter(order_id=order_id,product=p).first() if order_id else None
+    return JsonResponse(dict(price=str(s.suggest_price(c,p,exclude_order=order_id)),vat_rate=str(old.vat_rate if old else p.vat_rate)))
 
 @login_required
 def production(request):
@@ -192,4 +195,4 @@ def inventory(request):
 @login_required
 def remittance(request,pk):
     obj=get_object_or_404(m.Order,pk=pk,status__in=["DISPATCH","BILLING","INVOICED"])
-    return render(request,"remittance.html",{"order":obj})
+    return render(request,"remittance_cash.html" if obj.remittance_mode=="CASH" else "remittance_branded.html",{"order":obj})

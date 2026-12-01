@@ -2,29 +2,62 @@
 const form=document.querySelector('#order-form');
 if(!form)return;
 const total=document.querySelector('#id_lines-TOTAL_FORMS'), list=document.querySelector('#line-list');
-document.querySelector('#add-line').addEventListener('click',()=>{
- const n=Number(total.value); if(n>=100)return;
- list.insertAdjacentHTML('beforeend',document.querySelector('#empty-line').innerHTML.replaceAll('__prefix__',String(n)));
- total.value=n+1;
-});
-const customer=document.querySelector('#id_customer');
-customer.addEventListener('change',async()=>{
+const customer=document.querySelector('#id_customer'), addresses=document.querySelector('#delivery-options');
+const money=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',minimumFractionDigits:2});
+let choices=[];
+function fields(data){for(const [field,key] of Object.entries({delivery_address:'address',delivery_city:'city',phone:'phone',contact:'contact',seller:'seller'})){if(data[key]!==undefined)document.querySelector('#id_'+field).value=data[key]??'';}}
+function calc(){
+ let subtotal=0,vat=0;
+ for(const line of list.querySelectorAll('.line')){
+  if(line.querySelector('[name$="-DELETE"]').checked)continue;
+  const price=Number(line.querySelector('[name$="-unit_price"]').value||0), qty=Number(line.querySelector('[name$="-quantity"]').value||0);
+  const v=price*qty;
+  subtotal+=v;
+  if(document.querySelector('#id_includes_vat').checked)vat+=Math.round(v*Number(line.dataset.rate||0))/100;
+ }
+ document.querySelector('#preview-subtotal').value=money.format(subtotal);
+ document.querySelector('#preview-vat').value=money.format(vat);
+ document.querySelector('#preview-total').value=money.format(subtotal+vat);
+}
+async function loadCustomer(fill){
  if(!customer.value)return;
  const id=customer.value;
  try{
- const response=await fetch('/datos/cliente/'+encodeURIComponent(id)+'/');
- if(!response.ok||customer.value!==id)return;
- const data=await response.json();
- for(const [field,key] of Object.entries({delivery_address:'address',delivery_city:'city',phone:'phone',contact:'contact',seller:'seller'}))document.querySelector('#id_'+field).value=data[key]??'';
- }catch(e){console.warn('No fue posible cargar los datos del cliente.');}
-});
-list.addEventListener('change',async e=>{
- if(!e.target.name||!e.target.name.endsWith('-product')||!customer.value||!e.target.value)return;
- const product=e.target.value, client=customer.value, input=e.target.closest('.line').querySelector('[name$="-unit_price"]');
- const params=new URLSearchParams({customer:client,product});
+  const response=await fetch('/datos/cliente/'+encodeURIComponent(id)+'/');
+  if(!response.ok||customer.value!==id)return;
+  const data=await response.json();
+  document.querySelector('#customer-nit').value=data.identification;
+  choices=data.addresses||[];
+  addresses.replaceChildren(new Option('Dirección personalizada',''),...choices.map(x=>new Option(x.address,String(x.id))));
+  if(fill)fields(data);
+ }catch(e){console.warn('No se pudo cargar cliente.');}
+}
+async function loadPrice(line,fill){
+ const product=line.querySelector('[name$="-product"]'), input=line.querySelector('[name$="-unit_price"]');
+ if(!product.value||!customer.value){delete line.dataset.rate;calc();return;}
+ const client=customer.value,p=product.value;
+ const params=new URLSearchParams({customer:client,product:p});
+ if(form.dataset.order)params.set('order',form.dataset.order);
  try{
- const r=await fetch('/datos/precio/?'+params);
- if(r.ok&&e.target.value===product&&customer.value===client)input.value=(await r.json()).price;
+  const response=await fetch('/datos/precio/?'+params);
+  if(!response.ok||product.value!==p||customer.value!==client)return;
+  const data=await response.json();
+  line.dataset.rate=data.vat_rate;
+  if(fill)input.value=data.price;
  }catch(e){console.warn('No se pudo sugerir precio.');}
+ calc();
+}
+document.querySelector('#add-line').addEventListener('click',()=>{
+ const n=Number(total.value);if(n>=100)return;
+ list.insertAdjacentHTML('beforeend',document.querySelector('#empty-line').innerHTML.replaceAll('__prefix__',String(n)));
+ total.value=n+1;
 });
+customer.addEventListener('change',()=>{loadCustomer(true);for(const line of list.querySelectorAll('.line'))loadPrice(line,true);});
+addresses.addEventListener('change',()=>{const value=choices.find(x=>String(x.id)===addresses.value);if(value)fields({address:value.address,city:value.city_id,phone:value.phone,contact:value.contact});});
+list.addEventListener('change',e=>{if(e.target.name&&e.target.name.endsWith('-product'))loadPrice(e.target.closest('.line'),true);else calc();});
+list.addEventListener('input',calc);
+document.querySelector('#id_includes_vat').addEventListener('change',calc);
+loadCustomer(false);
+for(const line of list.querySelectorAll('.line'))loadPrice(line,false);
+calc();
 })();

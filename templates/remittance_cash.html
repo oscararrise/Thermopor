@@ -1,0 +1,1 @@
+{% extends 'remittance.html' %}{% block remittance_header %}CONTADO{% endblock %}{% block invoice_reference %}R. SISTEMA: ________{% if order.invoice %}<br>Factura: {{ order.invoice.number }}{% endif %}{% endblock %}
