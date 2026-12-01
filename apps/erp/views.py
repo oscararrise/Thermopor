@@ -22,8 +22,24 @@ def dashboard(request):
     counts={x["status"]:x["n"] for x in orders.values("status").annotate(n=Count("pk"))}
     plan=s.stock_plan()
     month=timezone.localdate().replace(day=1)
-    cards=[("Pedidos activos",sum(counts.get(x,0) for x in s.NEXT),"orders"),("Para producción",counts.get("PRODUCTION",0),"plan"),("Para despachar",counts.get("DISPATCH",0),"orders"),("Para facturar",counts.get("BILLING",0),"orders"),("Ventas facturadas del mes",orders.filter(status="INVOICED",invoice__date__gte=month,invoice__date__lte=timezone.localdate()).aggregate(v=Sum("total"))["v"] or 0,"orders"),("Unidades por producir",sum(x["pending"] for x in plan),"plan"),("Producción hoy",m.ProductionRecord.objects.filter(date=timezone.localdate()).aggregate(v=Sum("quantity"))["v"] or 0,"production"),("Productos con faltantes",sum(x["pending"]>0 for x in plan),"plan")]
-    return render(request,"dashboard.html",{"cards":cards,"orders":orders.select_related("seller").order_by("-created_at")[:10]})
+    cards=[("Pedidos activos",sum(counts.get(x,0) for x in s.NEXT),"orders"),("Para producción",counts.get("PRODUCTION",0),"plan"),("Para despachar",counts.get("DISPATCH",0),"orders"),("Para facturar",counts.get("BILLING",0),"orders"),("Ventas netas facturadas del mes (COP)",orders.filter(status="INVOICED",invoice__date__gte=month,invoice__date__lte=timezone.localdate()).aggregate(v=Sum("subtotal"))["v"] or 0,"orders"),("Valor de pedidos activos (COP)",orders.filter(status__in=s.NEXT.keys()).aggregate(v=Sum("total"))["v"] or 0,"orders"),("Pedidos finalizados",counts.get("INVOICED",0),"orders"),("Unidades por producir",sum(x["pending"] for x in plan),"plan"),("Producción hoy",m.ProductionRecord.objects.filter(date=timezone.localdate()).aggregate(v=Sum("quantity"))["v"] or 0,"production"),("Productos con faltantes",sum(x["pending"]>0 for x in plan),"plan")]
+    from .analytics import chart
+    from django.db.models.functions import TruncMonth
+    from datetime import timedelta
+    today=timezone.localdate()
+    sales=m.OrderItem.objects.filter(order__status="INVOICED")
+    daily=m.ProductionRecord.objects.filter(date__gte=today-timedelta(days=29),date__lte=today)
+    labels=dict(m.STATUS_CHOICES)
+    charts=[
+        chart("Pedidos por estado",[(labels[k],n) for k,n in counts.items()]),
+        chart("Ventas mensuales antes de IVA",[(d.strftime("%Y-%m"),v) for d,v in sales.annotate(month=TruncMonth("order__invoice__date")).values("month").annotate(n=Sum("subtotal")).order_by("month").values_list("month","n")],True,"line"),
+        chart("Ventas por vendedor",sales.values("order__seller__name").annotate(n=Sum("subtotal")).order_by("-n").values_list("order__seller__name","n")[:8],True),
+        chart("Principales clientes",sales.values("order__customer_name").annotate(n=Sum("subtotal")).order_by("-n").values_list("order__customer_name","n")[:8],True),
+        chart("Productos más vendidos",sales.values("product_name").annotate(n=Sum("quantity")).order_by("-n").values_list("product_name","n")[:8]),
+        chart("Producción diaria · 30 días",[(d.isoformat(),n) for d,n in daily.values("date").annotate(n=Sum("quantity")).order_by("date").values_list("date","n")],kind="line"),
+        chart("Inventario comprometido",[(r["product"].name,r["reserved"]) for r in sorted(plan,key=lambda r:r["reserved"],reverse=True)[:8] if r["reserved"]]),
+    ]
+    return render(request,"dashboard.html",{"cards":cards,"charts":charts,"orders":orders.select_related("seller").order_by("-created_at")[:10]})
 
 @login_required
 def master(request,kind,pk=None):
@@ -36,7 +52,7 @@ def master(request,kind,pk=None):
         if request.method=="POST" and form.is_valid():
             try:
                 with transaction.atomic():
-                    previous=s.snapshot(instance) if instance else None
+                    previous=s.snapshot(model.objects.select_for_update().get(pk=pk)) if pk else None
                     obj=form.save(commit=False)
                     if model==m.Customer and not pk:
                         obj.created_by=request.user

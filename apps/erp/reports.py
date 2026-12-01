@@ -29,6 +29,7 @@ class Filter(forms.Form):
 REPORTS={
     "plan":"Plan de producción",
     "stock":"Inventario disponible",
+    "pending":"Saldo pendiente de producir",
     "client":"Ventas por cliente y mes (antes de IVA)",
     "seller":"Ventas por vendedor (antes de IVA)",
     "state":"Importes antes de IVA por estado",
@@ -36,7 +37,8 @@ REPORTS={
     "month":"Ventas mensuales por modalidad (antes de IVA)",
     "shift":"Producción por turno",
     "movement":"Movimientos de inventario",
-    "dispatch":"Historial de despachos y fletes",
+    "dispatch":"Historial de despachos",
+    "freight":"Fletes por despacho",
     "cancel":"Pedidos anulados",
     "incomplete":"Transporte incompleto",
 }
@@ -47,10 +49,11 @@ def data(kind,d):
             qs=qs.filter(**{field:d[key]})
     if d.get("product"):
         qs=qs.filter(items__product=d["product"]).distinct()
-    if kind in ("plan","stock"):
+    if kind in ("plan","stock","pending"):
         rows=s.stock_plan()
         if d.get("product"):
             rows=[r for r in rows if r["product"]==d["product"]]
+        if kind=="pending": rows=[r for r in rows if r["pending"]>0]
         return ["Producto","Físico","Reservado","Disponible","Demanda","Pendiente"],[[r["product"].name,r["physical"],r["reserved"],r["available"],r["required"],r["pending"]] for r in rows]
     if kind in ("shift","movement"):
         field="date" if kind=="shift" else "created_at__date"
@@ -63,7 +66,7 @@ def data(kind,d):
         return ["Fecha","Producto","Movimiento","Cantidad","Referencia","Motivo"],[(x.created_at.date(),x.product.name,x.kind,x.quantity,x.reference,x.reason) for x in q.select_related("product").order_by("-created_at")]
     sales=kind in ("client","seller","month")
     datefield="invoice__date" if sales else "created_at__date"
-    if kind in ("dispatch","incomplete"):
+    if kind in ("dispatch","incomplete","freight"):
         datefield="dispatch__actual_date"
     if d.get("start"): qs=qs.filter(**{datefield+"__gte":d["start"]})
     if d.get("end"): qs=qs.filter(**{datefield+"__lte":d["end"]})
@@ -84,10 +87,12 @@ def data(kind,d):
         return ["Estado","Valor antes de IVA COP"],list(lines.values("order__status").annotate(value=Sum("subtotal")).order_by("order__status").values_list("order__status","value"))
     if kind=="clientstate":
         return ["NIT","Cliente","Estado","Pedidos"],list(qs.values("customer_identification","customer_name","status").annotate(n=Count("pk",distinct=True)).order_by("customer_name","status").values_list("customer_identification","customer_name","status","n"))
-    if kind in ("dispatch","incomplete"):
+    if kind in ("dispatch","incomplete","freight"):
         qs=qs.filter(dispatch__isnull=False,status__in=["DISPATCH","BILLING","INVOICED"])
         if kind=="incomplete":
             qs=qs.filter(Q(dispatch__driver="")|Q(dispatch__phone="")|Q(dispatch__plate="")|Q(dispatch__driver_id_number=""))
+        if kind=="freight":
+            return ["Remisión","Cliente","Fecha efectiva","Flete total COP","Flete Thermopor COP"],list(qs.order_by("-created_at").values_list("number","customer_name","dispatch__actual_date","dispatch__freight_total","dispatch__freight_thermopor"))
         return ["Remisión","Cliente","Fecha efectiva","Conductor","Placa","Flete total COP","Flete Thermopor COP"],list(qs.order_by("-created_at").values_list("number","customer_name","dispatch__actual_date","dispatch__driver","dispatch__plate","dispatch__freight_total","dispatch__freight_thermopor"))
     if kind=="cancel":
         qs=qs.filter(status="CANCELLED")

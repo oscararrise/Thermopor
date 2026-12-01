@@ -22,3 +22,6 @@ Fuentes: REQUERIMIENTO PROYECTO 2026 THERMOPOR SAS.docx y versión (1), nueve p�
 | 8–9, cartera | Documento, remisión, saldo, valor antes IVA, flete, total a cobrar | Coincidencia exacta documento + identificación, validación manual, Decimal, FreightApplication | receivables.py / receivable_views.py |
 | 9, reportes | Producción, ventas cliente/mes y vendedor, valores por estado, pedidos cliente/estado, ventas por modalidad | ORM y exportación, antes de IVA | reports.py |
 | 9, perfiles | Vendedor, Producción, Ventas, Gerencia | Diferidos por prompt maestro; acceso operativo común | Django auth |
+
+## Evidencia visual
+Ambos DOCX contienen 17 recursos gráficos idénticos byte a byte; las páginas 1, 2, 4, 5, 6, 7 y 8 incluyen las capturas de referencia. Los originales y sus datos identificables no se publican. El logo incorporado es el WebP original suministrado, verificado por hash de blob Git. El menú, los formularios, las remisiones y las hojas se trazan en la tabla anterior.
