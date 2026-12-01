@@ -1,0 +1,10 @@
+.venv/
+.env
+*.sqlite3
+__pycache__/
+*.pyc
+staticfiles/
+media/
+*.xlsx
+*.docx
+node_modules/

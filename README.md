@@ -1,7 +1,14 @@
 # THERMOPOR ERP 2026
 
-Monolito Django para la gestión industrial de pedidos, producción, inventario, despachos y cartera complementaria.
+Monolito Django, desarrollo inicial. No apto para producción todavía.
 
-Repositorio público: no incluir datos empresariales reales, archivos de cartera, secretos ni capturas con información de clientes.
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
+```
 
-Estado: desarrollo inicial; no autorizado para producción.
+Windows: activar con .venv\Scripts\activate. Python 3.12 recomendado. Variables de .env.example se exportan en el shell; Django no carga el archivo automáticamente. No subir datos reales, secretos ni documentos originales al repositorio público.
