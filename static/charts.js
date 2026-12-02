@@ -25,7 +25,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     data:{labels,datasets},
     options:{
      responsive:true,
-     maintainAspectRatio:true,
+     maintainAspectRatio:false,
      indexAxis:panel.dataset.axis||'x',
      cutout:panel.dataset.type==='doughnut'?'62%':undefined,
      plugins:{

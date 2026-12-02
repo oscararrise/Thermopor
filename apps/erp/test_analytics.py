@@ -208,6 +208,45 @@ class AnalyticsTests(TestCase):
             timezone.localdate() - timedelta(days=6),
         )
 
+    def test_dashboard_groups_prioritize_manager_kpis_and_keep_filtered_exports(self):
+        today = timezone.localdate()
+        self.make_order(invoice_date=today)
+        params = {"start": today.isoformat(), "end": today.isoformat()}
+        commercial = self.client.get(reverse("analytics"), params)
+        self.assertEqual(
+            [card["label"] for card in commercial.context["primary_cards"]],
+            [
+                "Ventas facturadas antes de IVA",
+                "Pedidos recibidos",
+                "Ticket promedio facturado",
+                "Variación frente al periodo anterior",
+            ],
+        )
+        self.assertIn(f"start={today.isoformat()}", commercial.context["export_url"])
+        self.assertIn("report=executive", commercial.context["export_url"])
+        self.assertIn("export=xlsx", commercial.context["export_url"])
+        self.assertEqual(
+            [group["title"] for group in commercial.context["chart_groups"]],
+            [
+                "Tendencias y evolución",
+                "Distribución y participación",
+                "Desempeño y prioridades",
+            ],
+        )
+        operations = self.client.get(reverse("operations_analytics"), params)
+        self.assertEqual(
+            [card["label"] for card in operations.context["primary_cards"]],
+            [
+                "Producción del periodo",
+                "Despachos del periodo",
+                "Inventario físico actual",
+                "Neto por fabricar",
+            ],
+        )
+        self.assertIn("report=throughput", operations.context["export_url"])
+        self.assertContains(commercial, "Refinar análisis")
+        self.assertContains(operations, "Distribución y participación")
+
     def test_operational_inventory_production_and_dispatch_metrics(self):
         today = timezone.localdate()
         order = self.make_order(
@@ -247,6 +286,13 @@ class AnalyticsTests(TestCase):
         self.assertEqual(comparison_chart["datasets"][1]["values"], [5])
         self.assertEqual(comparison_chart["datasets"][2]["values"], [15])
         self.assertTrue(order.pk)
+
+    def test_zero_inventory_is_not_rendered_as_a_composition_chart(self):
+        response = self.client.get(reverse("operations_analytics"))
+        stock_chart = self.chart(response, "Composición del inventario físico")
+        self.assertEqual(stock_chart["values"], [0, 0])
+        self.assertFalse(stock_chart["has_data"])
+        self.assertContains(response, "Sin valores para representar")
 
     def test_logistics_freight_is_counted_once_per_order(self):
         today = timezone.localdate()

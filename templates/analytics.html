@@ -1,38 +1,99 @@
-{% extends 'base.html' %}{% load static %}{% block content %}
-<div class="heading">
- <div>
-  <p class="eyebrow">ANALYTICS / {% if operational %}OPERACIONES{% else %}COMERCIAL{% endif %}</p>
-  <h1>Dashboard {% if operational %}operativo{% else %}comercial{% endif %}</h1>
-  <p>{% if operational %}Inventario vigente y demanda se calculan con saldos actuales; los filtros de fecha y turno solo afectan producción y despachos.{% else %}Las ventas se reconocen por fecha de factura; pedidos creados, facturación y recaudo son conceptos distintos.{% endif %}</p>
+{% extends 'base.html' %}
+{% load static %}
+{% block content %}
+<div class="executive-dashboard">
+ <header class="executive-heading">
+  <div class="executive-title">
+   <p class="eyebrow">THERMOPOR 2.0 <span>/</span> {% if operational %}OPERACIONES{% else %}COMERCIAL{% endif %}</p>
+   <h1>Dashboard {% if operational %}operativo{% else %}comercial{% endif %}</h1>
+   <p class="executive-description">{% if operational %}Lectura de producción, despachos, inventario vigente y demanda pendiente.{% else %}Ventas reconocidas por fecha de factura. Facturación, pedidos y recaudo son conceptos distintos.{% endif %}</p>
+  </div>
+  <div class="executive-actions">
+   <a class="button secondary" href="{{ report_url }}">Ver reporte</a>
+   <a class="button executive-export" href="{{ export_url }}">Exportar Excel</a>
+  </div>
+ </header>
+
+ <div class="executive-context" aria-label="Contexto del análisis">
+  <span class="context-indicator"></span>
+  <span>Datos registrados en THERMOPOR</span>
+  {% if filters.start or filters.end %}
+   <span class="context-divider"></span>
+   <span>Periodo
+    {% if filters.start %}{{ filters.start|date:"d/m/Y" }}{% else %}inicio abierto{% endif %}
+    –
+    {% if filters.end %}{{ filters.end|date:"d/m/Y" }}{% else %}actual{% endif %}
+   </span>
+  {% else %}
+   <span class="context-divider"></span>
+   <span>Todos los periodos</span>
+  {% endif %}
+  {% if filters.granularity %}<span class="context-divider"></span><span>Vista {% if filters.granularity == "day" %}diaria{% elif filters.granularity == "week" %}semanal{% else %}mensual{% endif %}</span>{% endif %}
  </div>
- <a class="button secondary" href="{% url 'reports' %}">Reportes y exportación</a>
-</div>
-<form method="get" class="card fields analytics-filters">
- {{ form.as_p }}
- {{ form.non_field_errors }}
- <div><button>Aplicar filtros</button></div>
-</form>
-<section class="kpis analytics-kpis" aria-label="Indicadores clave">
- {% for card in cards %}
-  <article class="card kpi" title="{{ card.help }}">
-   <small>{{ card.label }}</small>
-   <strong>{% if card.href %}<a href="{{ card.href }}">{{ card.value }}</a>{% else %}{{ card.value }}{% endif %}</strong>
-   <span>{{ card.help }}</span>
-  </article>
- {% empty %}
-  <p class="card empty">No se pueden mostrar indicadores. Revise las fechas y filtros seleccionados.</p>
- {% endfor %}
-</section>
-{% include 'components/charts.html' %}
-{% for table in tables %}
- <section class="card analytics-table">
-  <div class="panel-head"><h2>{{ table.title }}</h2>{% if table.href %}<a href="{{ table.href }}">Ver reporte</a>{% endif %}</div>
-  <div class="table-wrap"><table>
-   <thead><tr>{% for header in table.headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
-   <tbody>{% for row in table.rows %}<tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
-   {% empty %}<tr><td colspan="{{ table.headers|length }}">No hay datos pendientes para estos filtros.</td></tr>{% endfor %}</tbody>
-  </table></div>
+
+ <details class="filter-disclosure">
+  <summary>
+   <span class="filter-summary-title">Refinar análisis</span>
+   <span class="filter-summary-note">Combina fechas y dimensiones para ajustar los resultados</span>
+   <span class="filter-summary-action">Mostrar filtros <span aria-hidden="true">⌄</span></span>
+  </summary>
+  <form method="get" class="card fields analytics-filters">
+   {{ form.as_p }}
+   {{ form.non_field_errors }}
+   <div class="filter-actions">
+    <button type="submit">Aplicar filtros</button>
+    <a class="button secondary" href="{% if operational %}{% url 'operations_analytics' %}{% else %}{% url 'analytics' %}{% endif %}">Limpiar</a>
+   </div>
+  </form>
+ </details>
+
+ <section class="executive-metrics" aria-labelledby="primary-metrics-title">
+  <div class="section-heading">
+   <div><p class="section-kicker">RESUMEN EJECUTIVO</p><h2 id="primary-metrics-title">Indicadores clave</h2></div>
+   <span class="section-caption">Valores para la selección actual</span>
+  </div>
+  <div class="primary-kpis">
+   {% for card in primary_cards %}
+    <article class="card executive-kpi executive-kpi-{{ forloop.counter }}" title="{{ card.help }}">
+     <span class="kpi-label">{{ card.label }}</span>
+     <strong class="kpi-value">{% if card.href %}<a href="{{ card.href }}">{{ card.value }}</a>{% else %}{{ card.value }}{% endif %}</strong>
+     <span class="kpi-help">{{ card.help }}</span>
+    </article>
+   {% empty %}
+    <p class="card empty">No se pueden mostrar indicadores. Revise las fechas y filtros seleccionados.</p>
+   {% endfor %}
+  </div>
  </section>
-{% endfor %}
+
+ {% if supporting_cards %}
+  <details class="supporting-metrics">
+   <summary><span>Más indicadores</span><span>{{ supporting_cards|length }} métricas adicionales</span></summary>
+   <div class="supporting-kpis">
+    {% for card in supporting_cards %}
+     <article class="supporting-kpi" title="{{ card.help }}">
+      <span class="kpi-label">{{ card.label }}</span>
+      <strong>{% if card.href %}<a href="{{ card.href }}">{{ card.value }}</a>{% else %}{{ card.value }}{% endif %}</strong>
+      <span class="kpi-help">{{ card.help }}</span>
+     </article>
+    {% endfor %}
+   </div>
+  </details>
+ {% endif %}
+
+ <section class="analytics-visuals" aria-label="Gráficos de análisis">
+  {% include 'components/charts.html' %}
+ </section>
+
+ {% for table in tables %}
+  <section class="card analytics-table executive-table">
+   <div class="panel-head"><div><p class="section-kicker">DETALLE</p><h2>{{ table.title }}</h2></div>{% if table.href %}<a href="{{ table.href }}">Ver reporte <span aria-hidden="true">→</span></a>{% endif %}</div>
+   <div class="table-wrap"><table>
+    <thead><tr>{% for header in table.headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in table.rows %}<tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
+    {% empty %}<tr><td colspan="{{ table.headers|length }}">No hay datos pendientes para estos filtros.</td></tr>{% endfor %}</tbody>
+   </table></div>
+  </section>
+ {% endfor %}
+</div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'vendor/chart.umd.js' %}" defer></script><script src="{% static 'charts.js' %}" defer></script>{% endblock %}

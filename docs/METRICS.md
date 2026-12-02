@@ -44,4 +44,7 @@
 
 - Comercial: tendencia temporal, rankings horizontales de vendedores/clientes/ciudades/productos, participación circular de vendedores y tratamiento de IVA, mezcla de estados y Pareto acumulado con referencia del 80%.
 - Operaciones: comparación temporal de producción y despachos, barras comparativas de demanda/disponible/por fabricar, mezcla circular de inventario libre/comprometido, participación por turno/estado y antigüedad por estado.
-- Los gráficos circulares incluyen leyenda y participación porcentual. Cuando Chart.js no está disponible, los gráficos de dona se representan con CSS y las tendencias/rankings conservan una vista de datos de respaldo.
+- Ambos dashboards priorizan cuatro indicadores gerenciales, agrupan las métricas adicionales en una sección desplegable y separan las visualizaciones por tendencias, distribución y desempeño.
+- Los filtros se mantienen en query parameters, se muestran en un panel compacto y se conservan al abrir reportes o exportar a Excel.
+- Los gráficos circulares incluyen leyenda y participación porcentual. Si Chart.js no está disponible, las donas se representan con CSS y las tendencias y comparaciones conservan una visualización HTML de respaldo.
+- Las gráficas sin registros muestran un estado vacío; las distribuciones cuyo total es cero no dibujan anillos sin participación.

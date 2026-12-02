@@ -68,7 +68,12 @@ class BrowserTest(StaticLiveServerTestCase):
                 ):
                     page.goto(self.live_server_url+reverse(route))
                     page.get_by_role("heading",name=title).wait_for()
+                    disclosure=page.locator(".filter-disclosure")
+                    self.assertTrue(disclosure.is_visible())
+                    disclosure.locator("summary").evaluate("(element) => element.scrollIntoView({block: 'center'})")
+                    disclosure.locator("summary").click()
                     self.assertTrue(page.locator(".analytics-filters").is_visible())
+                    self.assertTrue(page.locator(".primary-kpis").is_visible())
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
                     if route=="analytics":
                         self.assertTrue(page.locator(".chart-donut").first.is_visible())

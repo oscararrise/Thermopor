@@ -34,6 +34,7 @@ def chart(title, rows, currency=False, kind="bar", report=None, href="", axis="x
         "report": report,
         "href": href,
         "axis": axis,
+        "has_data": any(value is not None and value != 0 for _, value in rows),
         "rows": [
             {"label": str(label), "value": value, "maximum": maximum}
             for label, value in rows
@@ -130,6 +131,64 @@ def _filter_url(request, report, overrides=None):
     for key, value in (overrides or {}).items():
         params[key] = value
     return f"{reverse('reports')}?{params.urlencode()}"
+
+
+def _dashboard_chart_groups(charts):
+    trend = [
+        item
+        for item in charts
+        if item["kind"] == "line" and not item["title"].startswith("Pareto")
+    ]
+    distribution = [item for item in charts if item["kind"] in ("pie", "doughnut", "polarArea")]
+    comparisons = [
+        item
+        for item in charts
+        if (
+            item["kind"] not in ("line", "pie", "doughnut", "polarArea")
+            or item["title"].startswith("Pareto")
+        )
+    ]
+    if len(trend) == 1:
+        trend[0]["layout"] = "full"
+    elif trend:
+        trend[0]["layout"] = "featured"
+        for item in trend[1:]:
+            item["layout"] = "compact"
+    for item in distribution:
+        item["layout"] = "compact"
+    for item in comparisons:
+        item["layout"] = "regular"
+    groups = []
+    for title, items in (
+        ("Tendencias y evolución", trend),
+        ("Distribución y participación", distribution),
+        ("Desempeño y prioridades", comparisons),
+    ):
+        if items:
+            groups.append({"title": title, "charts": items})
+    return groups
+
+
+def _dashboard_primary_cards(cards, operational):
+    labels = (
+        (
+            "Producción del periodo",
+            "Despachos del periodo",
+            "Inventario físico actual",
+            "Neto por fabricar",
+        )
+        if operational
+        else (
+            "Ventas facturadas antes de IVA",
+            "Pedidos recibidos",
+            "Ticket promedio facturado",
+            "Variación frente al periodo anterior",
+        )
+    )
+    by_label = {item["label"]: item for item in cards}
+    primary = [by_label[label] for label in labels if label in by_label]
+    primary_labels = set(labels)
+    return primary, [item for item in cards if item["label"] not in primary_labels]
 
 
 def _period_label(date_value, granularity):
@@ -415,9 +474,13 @@ def _analytics_context(request, operational, form):
             {"label": "Ciclo promedio / mediano", "value": f"{average_cycle or '—'} / {median_cycle or '—'} días", "help": "Desde creación del pedido hasta el registro de estado Facturado."},
             {"label": "Alertas logísticas", "value": _format_count(logistical_orders.count()), "help": "Falta conductor, identificación, teléfono o placa."},
         ]
+        primary_cards, supporting_cards = _dashboard_primary_cards(cards, operational=True)
         return {
             "cards": cards,
+            "primary_cards": primary_cards,
+            "supporting_cards": supporting_cards,
             "charts": charts,
+            "chart_groups": _dashboard_chart_groups(charts),
             "tables": tables,
             "operational": True,
             "form": form,
@@ -468,6 +531,7 @@ def _analytics_context(request, operational, form):
 
     granularity = filters.get("granularity") or "month"
     truncation = {"day": TruncDay, "week": TruncWeek, "month": TruncMonth}[granularity]
+    granularity_label = {"day": "diaria", "week": "semanal", "month": "mensual"}[granularity]
     trend = (
         sales_lines.annotate(period=truncation("order__invoice__date"))
         .values("period")
@@ -477,7 +541,7 @@ def _analytics_context(request, operational, form):
     )
     charts.append(
         chart(
-            f"Ventas facturadas · {granularity}",
+            f"Ventas facturadas · vista {granularity_label}",
             [(_period_label(period.date() if hasattr(period, "date") else period, granularity), value) for period, value in trend],
             True,
             "line",
@@ -661,9 +725,13 @@ def _analytics_context(request, operational, form):
             ],
         }
     ]
+    primary_cards, supporting_cards = _dashboard_primary_cards(cards, operational=False)
     return {
         "cards": cards,
+        "primary_cards": primary_cards,
+        "supporting_cards": supporting_cards,
         "charts": charts,
+        "chart_groups": _dashboard_chart_groups(charts),
         "tables": tables,
         "operational": False,
         "form": form,
@@ -676,12 +744,19 @@ def analytics(request, operational=False):
     form = Filter(request.GET)
     context = _analytics_context(request, operational, form) if form.is_valid() else {
         "cards": [],
+        "primary_cards": [],
+        "supporting_cards": [],
         "charts": [],
+        "chart_groups": [],
         "tables": [],
         "operational": operational,
         "form": form,
         "filters": {},
     }
+    report_kind = "throughput" if operational else "executive"
+    report_url = _filter_url(request, report_kind)
+    context["report_url"] = report_url
+    context["export_url"] = f"{report_url}&export=xlsx"
     return render(request, "analytics.html", context)
 
 
