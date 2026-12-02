@@ -1,1 +1,38 @@
-{% extends 'base.html' %}{% load static %}{% block content %}<div class="heading"><div><p class="eyebrow">ANALYTICS / {% if operational %}OPERACIONES{% else %}COMERCIAL{% endif %}</p><h1>Dashboard {% if operational %}operativo{% else %}comercial{% endif %}</h1><p>{% if operational %}Los saldos y faltantes reflejan el estado actual; las fechas y producto filtran la producción. Otros filtros comerciales no afectan existencias.{% else %}Ventas reconocidas por fecha de factura externa. Pedidos por estado según fecha de creación.{% endif %}</p></div><a class="button secondary" href="{% url 'reports' %}">Reportes Excel</a></div><form method="get" class="card fields">{% if operational %}<p>{{ form.start.label_tag }}{{ form.start }}{{ form.start.errors }}</p><p>{{ form.end.label_tag }}{{ form.end }}{{ form.end.errors }}</p><p>{{ form.product.label_tag }}{{ form.product }}{{ form.product.errors }}</p>{{ form.non_field_errors }}{% else %}{{ form.as_p }}{% endif %}<div><button>Aplicar filtros</button></div></form><div class="kpis">{% for name,value in cards %}<div class="card kpi"><small>{{ name }}</small><strong>{{ value }}</strong></div>{% endfor %}</div>{% include 'components/charts.html' %}{% endblock %}{% block scripts %}<script src="{% static 'vendor/chart.umd.js' %}" defer></script><script src="{% static 'charts.js' %}" defer></script>{% endblock %}
+{% extends 'base.html' %}{% load static %}{% block content %}
+<div class="heading">
+ <div>
+  <p class="eyebrow">ANALYTICS / {% if operational %}OPERACIONES{% else %}COMERCIAL{% endif %}</p>
+  <h1>Dashboard {% if operational %}operativo{% else %}comercial{% endif %}</h1>
+  <p>{% if operational %}Inventario vigente y demanda se calculan con saldos actuales; los filtros de fecha y turno solo afectan producción y despachos.{% else %}Las ventas se reconocen por fecha de factura; pedidos creados, facturación y recaudo son conceptos distintos.{% endif %}</p>
+ </div>
+ <a class="button secondary" href="{% url 'reports' %}">Reportes y exportación</a>
+</div>
+<form method="get" class="card fields analytics-filters">
+ {{ form.as_p }}
+ {{ form.non_field_errors }}
+ <div><button>Aplicar filtros</button></div>
+</form>
+<section class="kpis analytics-kpis" aria-label="Indicadores clave">
+ {% for card in cards %}
+  <article class="card kpi" title="{{ card.help }}">
+   <small>{{ card.label }}</small>
+   <strong>{% if card.href %}<a href="{{ card.href }}">{{ card.value }}</a>{% else %}{{ card.value }}{% endif %}</strong>
+   <span>{{ card.help }}</span>
+  </article>
+ {% empty %}
+  <p class="card empty">No se pueden mostrar indicadores. Revise las fechas y filtros seleccionados.</p>
+ {% endfor %}
+</section>
+{% include 'components/charts.html' %}
+{% for table in tables %}
+ <section class="card analytics-table">
+  <div class="panel-head"><h2>{{ table.title }}</h2>{% if table.href %}<a href="{{ table.href }}">Ver reporte</a>{% endif %}</div>
+  <div class="table-wrap"><table>
+   <thead><tr>{% for header in table.headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+   <tbody>{% for row in table.rows %}<tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
+   {% empty %}<tr><td colspan="{{ table.headers|length }}">No hay datos pendientes para estos filtros.</td></tr>{% endfor %}</tbody>
+  </table></div>
+ </section>
+{% endfor %}
+{% endblock %}
+{% block scripts %}<script src="{% static 'vendor/chart.umd.js' %}" defer></script><script src="{% static 'charts.js' %}" defer></script>{% endblock %}

@@ -1,9 +1,11 @@
-from unittest import skipUnless
-from django.contrib.staticfiles.testing import StaticLiveServerTestCase
-from django.contrib.auth import get_user_model
-from django.urls import reverse
 import os
+from unittest import skipUnless
+
+from django.contrib.auth import get_user_model
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.urls import reverse
 from playwright.sync_api import sync_playwright
+
 
 @skipUnless(os.environ.get("RUN_BROWSER_TESTS")=="1","Activar RUN_BROWSER_TESTS=1 con Chromium instalado.")
 class BrowserTest(StaticLiveServerTestCase):
@@ -38,4 +40,12 @@ class BrowserTest(StaticLiveServerTestCase):
                 page.get_by_role("button",name="Agregar producto").click()
                 self.assertEqual(page.locator("#line-list .line").count(),previous+1)
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
+                for route,title in (
+                    ("analytics","Dashboard comercial"),
+                    ("operations_analytics","Dashboard operativo"),
+                ):
+                    page.goto(self.live_server_url+reverse(route))
+                    page.get_by_role("heading",name=title).wait_for()
+                    self.assertTrue(page.locator(".analytics-filters").is_visible())
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
             browser.close()

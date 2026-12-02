@@ -1,77 +1,594 @@
 from datetime import timedelta
 from decimal import Decimal
-from django.contrib.auth.decorators import login_required
-from django.db.models import Sum, Count
-from django.db.models.functions import TruncMonth
-from django.shortcuts import render
-from django.utils import timezone
-from django.core.paginator import Paginator
-from .models import Order, OrderItem, ProductionRecord, AuditLog, STATUS_CHOICES
-from .services import stock_plan
-from .reports import Filter
+from statistics import median
 
-def chart(title, rows, currency=False, kind="bar"):
-    rows=list(rows)
-    maximum=max([abs(x[1]) for x in rows]+[1])
-    return dict(title=title,currency=currency,kind=kind,rows=[dict(label=str(label),value=value,maximum=maximum) for label,value in rows],
-                labels=[str(x[0]) for x in rows],values=[float(x[1]) for x in rows])
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.db.models import Count, Max, Q, Sum
+from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
+from django.shortcuts import render
+from django.urls import reverse
+from django.utils import timezone
+
+from .models import (
+    STATUS_CHOICES,
+    AuditLog,
+    Customer,
+    Dispatch,
+    Order,
+    OrderItem,
+    OrderStatusHistory,
+    ProductionRecord,
+)
+from .reports import Filter, filtered_orders
+from .services import stock_plan
+
+
+def chart(title, rows, currency=False, kind="bar", report=None, href=""):
+    rows = list(rows)
+    maximum = max([abs(float(value)) for _, value in rows] + [1])
+    return {
+        "title": title,
+        "currency": currency,
+        "kind": kind,
+        "report": report,
+        "href": href,
+        "rows": [
+            {"label": str(label), "value": value, "maximum": maximum}
+            for label, value in rows
+        ],
+        "labels": [str(label) for label, _ in rows],
+        "values": [float(value) for _, value in rows],
+        "datasets": [{"label": title, "values": [float(value) for _, value in rows]}],
+    }
+
+
+def chart_series(title, labels, datasets, kind="line", report=None, href=""):
+    values = datasets[0]["values"] if datasets else []
+    rows = list(zip(labels, values))
+    result = chart(title, rows, kind=kind, report=report, href=href)
+    result["labels"] = [str(label) for label in labels]
+    result["datasets"] = [
+        {"label": item["label"], "values": [float(value) for value in item["values"]]}
+        for item in datasets
+    ]
+    result["fallback_datasets"] = [
+        {
+            "label": item["label"],
+            "rows": [
+                {
+                    "label": str(label),
+                    "value": value,
+                    "maximum": max([abs(float(row)) for row in item["values"]] + [1]),
+                }
+                for label, value in zip(labels, item["values"])
+            ],
+        }
+        for item in datasets
+    ]
+    return result
+
+
+def _format_count(value):
+    return f"{int(value):,}".replace(",", ".")
+
+
+def _format_money(value):
+    value = Decimal(value or 0)
+    formatted = f"{value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    return f"COP {formatted}"
+
+
+def _subtotal_total(orders, filters):
+    if filters.get("product"):
+        return (
+            OrderItem.objects.filter(order__in=orders, product=filters["product"])
+            .aggregate(value=Sum("subtotal"))["value"]
+            or Decimal(0)
+        )
+    return orders.aggregate(value=Sum("subtotal"))["value"] or Decimal(0)
+
+
+def _delta(current, previous):
+    if not previous:
+        return "Sin base comparable" if current else "0,0 %"
+    change = (current - previous) * Decimal(100) / previous
+    formatted = f"{change:+.1f}".replace(".", ",")
+    return f"{formatted} %"
+
+
+def _filter_url(request, report, overrides=None):
+    params = request.GET.copy()
+    params.pop("export", None)
+    params["report"] = report
+    for key, value in (overrides or {}).items():
+        params[key] = value
+    return f"{reverse('reports')}?{params.urlencode()}"
+
+
+def _period_label(date_value, granularity):
+    if granularity == "day":
+        return date_value.strftime("%d %b %Y")
+    if granularity == "week":
+        iso_date = date_value.isocalendar()
+        return f"Sem. {iso_date.week} · {iso_date.year}"
+    return date_value.strftime("%Y-%m")
+
+
+def _analytics_context(request, operational, form):
+    filters = form.cleaned_data
+    order_qs = filtered_orders(Order.objects.all(), filters, "created_at__date")
+    charts = []
+    cards = []
+    tables = []
+
+    if operational:
+        plan = stock_plan()
+        if filters.get("product"):
+            plan = [row for row in plan if row["product"].pk == filters["product"].pk]
+        production = ProductionRecord.objects.all()
+        if filters.get("product"):
+            production = production.filter(product=filters["product"])
+        if filters.get("shift"):
+            production = production.filter(shift=filters["shift"])
+        if filters.get("start"):
+            production = production.filter(date__gte=filters["start"])
+        if filters.get("end"):
+            production = production.filter(date__lte=filters["end"])
+
+        truncation = {
+            "day": TruncDay,
+            "week": TruncWeek,
+            "month": TruncMonth,
+        }[filters.get("granularity") or "month"]
+        production_by_date = list(
+            production.annotate(period=truncation("date"))
+            .values("period")
+            .annotate(units=Sum("quantity"))
+            .order_by("period")
+            .values_list("period", "units")
+        )
+        production_total = production.aggregate(value=Sum("quantity"))["value"] or 0
+        production_products = list(
+            production.values("product__name")
+            .annotate(units=Sum("quantity"))
+            .order_by("-units")
+            .values_list("product__name", "units")[:10]
+        )
+        shifts = list(
+            production.values("shift")
+            .annotate(units=Sum("quantity"))
+            .order_by("shift")
+            .values_list("shift", "units")
+        )
+
+        dispatch_orders = filtered_orders(
+            Order.objects.filter(status__in=("BILLING", "INVOICED")),
+            filters,
+            "dispatch__actual_date",
+        ).filter(dispatch__actual_date__isnull=False)
+        dispatch_lines = OrderItem.objects.filter(order__in=dispatch_orders)
+        if filters.get("product"):
+            dispatch_lines = dispatch_lines.filter(product=filters["product"])
+        dispatched_total = dispatch_lines.aggregate(value=Sum("quantity"))["value"] or 0
+        dispatched_by_date = dict(
+            dispatch_lines.annotate(period=truncation("order__dispatch__actual_date"))
+            .values("period")
+            .annotate(units=Sum("quantity"))
+            .order_by()
+            .values_list("period", "units")
+        )
+        production_dates = {
+            date_value.date() if hasattr(date_value, "date") else date_value
+            for date_value, _ in production_by_date
+        }
+        dispatch_dates = {
+            date_value.date() if hasattr(date_value, "date") else date_value
+            for date_value in dispatched_by_date
+        }
+        dates = sorted(production_dates | dispatch_dates)
+        granularity = filters.get("granularity") or "month"
+        charts = [
+            chart_series(
+                "Producción frente a despachos",
+                [_period_label(date_value, granularity) for date_value in dates],
+                [
+                    {
+                        "label": "Producido",
+                        "values": [
+                            sum(
+                                value
+                                for period, value in production_by_date
+                                if (period.date() if hasattr(period, "date") else period)
+                                == date_value
+                            )
+                            for date_value in dates
+                        ],
+                    },
+                    {
+                        "label": "Despachado",
+                        "values": [
+                            sum(
+                                value
+                                for period, value in dispatched_by_date.items()
+                                if (period.date() if hasattr(period, "date") else period)
+                                == date_value
+                            )
+                            for date_value in dates
+                        ],
+                    },
+                ],
+                report="throughput",
+                href=_filter_url(request, "throughput"),
+            ),
+            chart("Producción por producto", production_products),
+            chart(
+                "Producción por turno",
+                [(f"Turno {shift}", quantity) for shift, quantity in shifts],
+            ),
+        ]
+
+        state_counts = list(
+            order_qs.values("status")
+            .annotate(orders=Count("pk", distinct=True))
+            .order_by("status")
+            .values_list("status", "orders")
+        )
+        state_labels = dict(STATUS_CHOICES)
+        charts.append(
+            chart("Pedidos por estado", [(state_labels[key], count) for key, count in state_counts])
+        )
+
+        current_orders = list(order_qs.values("pk", "status", "created_at"))
+        history = {}
+        if current_orders:
+            order_ids = [row["pk"] for row in current_orders]
+            for order_id, state, created_at in OrderStatusHistory.objects.filter(
+                order_id__in=order_ids
+            ).values_list("order_id", "current", "created_at"):
+                key = (order_id, state)
+                history[key] = max(created_at, history.get(key, created_at))
+        now = timezone.now()
+        ages_by_state = {}
+        for row in current_orders:
+            entered = history.get((row["pk"], row["status"]), row["created_at"])
+            age_days = max(0, (now - entered).total_seconds() / 86400)
+            ages_by_state.setdefault(row["status"], []).append(age_days)
+        age_rows = [
+            (
+                state_labels.get(state, state),
+                Decimal(str(median(ages))).quantize(Decimal("0.1")),
+            )
+            for state, ages in sorted(ages_by_state.items())
+        ]
+        charts.append(chart("Antigüedad mediana por estado (días)", age_rows))
+
+        invoiced = filtered_orders(
+            Order.objects.filter(status="INVOICED"), filters, "invoice__date"
+        )
+        invoice_history = dict(
+            OrderStatusHistory.objects.filter(order__in=invoiced, current="INVOICED")
+            .values("order_id")
+            .annotate(completed=Max("created_at"))
+            .values_list("order_id", "completed")
+        )
+        elapsed = []
+        for order_id, created_at in invoiced.values_list("pk", "created_at"):
+            completed = invoice_history.get(order_id)
+            if completed and completed >= created_at:
+                elapsed.append((completed - created_at).total_seconds() / 86400)
+        average_cycle = (
+            Decimal(str(sum(elapsed) / len(elapsed))).quantize(Decimal("0.1"))
+            if elapsed
+            else None
+        )
+        median_cycle = (
+            Decimal(str(median(elapsed))).quantize(Decimal("0.1")) if elapsed else None
+        )
+
+        production_order_items = OrderItem.objects.filter(order__in=order_qs.filter(status="PRODUCTION"))
+        if filters.get("product"):
+            production_order_items = production_order_items.filter(product=filters["product"])
+        short_products = [row["product"].pk for row in plan if row["pending"] > 0]
+        blocked_order_ids = {
+            order_id for order_id in production_order_items.filter(
+                product_id__in=short_products
+            ).values_list("order_id", flat=True).distinct()
+        }
+        logistical_orders = order_qs.filter(
+            status__in=("DISPATCH", "BILLING", "INVOICED"), dispatch__isnull=False
+        ).filter(
+            Q(dispatch__driver="")
+            | Q(dispatch__driver_id_number="")
+            | Q(dispatch__phone="")
+            | Q(dispatch__plate="")
+        )
+        pending_dispatch = order_qs.filter(status="DISPATCH").count()
+        pending_billing = order_qs.filter(status="BILLING")
+        pending_production = sorted(plan, key=lambda row: row["pending"], reverse=True)
+        pending_production = [row for row in pending_production if row["pending"]][:10]
+        tables = [
+            {
+                "title": "Productos pendientes de fabricar",
+                "headers": ["Producto", "Demanda", "Disponible", "Neto por fabricar"],
+                "href": _filter_url(request, "pending"),
+                "rows": [
+                    [
+                        row["product"].name,
+                        row["required"],
+                        row["available"],
+                        row["pending"],
+                    ]
+                    for row in pending_production
+                ],
+            }
+        ]
+        cards = [
+            {"label": "Producción del periodo", "value": _format_count(production_total), "help": "Unidades registradas por fecha y turno."},
+            {"label": "Despachos del periodo", "value": _format_count(dispatched_total), "help": "Unidades asociadas a despachos efectivos según fecha del despacho."},
+            {"label": "Inventario físico actual", "value": _format_count(sum(row["physical"] for row in plan)), "help": "Saldo físico vigente; no es una reconstrucción histórica."},
+            {"label": "Inventario comprometido", "value": _format_count(sum(row["reserved"] for row in plan)), "help": "Unidades reservadas para despachos."},
+            {"label": "Inventario libre", "value": _format_count(sum(row["available"] for row in plan)), "help": "Físico menos reservado."},
+            {"label": "Demanda para producción", "value": _format_count(sum(row["required"] for row in plan)), "help": "Unidades de pedidos en estado Para producción."},
+            {"label": "Neto por fabricar", "value": _format_count(sum(row["pending"] for row in plan)), "help": "Máximo entre demanda menos inventario libre, por producto."},
+            {"label": "Pedidos con faltante de inventario", "value": _format_count(len(blocked_order_ids)), "help": "Estimación por producto; el sistema no asigna faltantes a pedidos."},
+            {"label": "Pendientes de despacho", "value": _format_count(pending_dispatch), "help": "Pedidos actualmente en estado Para despachar."},
+            {"label": "Pendientes de facturación", "value": _format_count(pending_billing.count()), "help": _format_money(_subtotal_total(pending_billing, filters))},
+            {"label": "Ciclo promedio / mediano", "value": f"{average_cycle or '—'} / {median_cycle or '—'} días", "help": "Desde creación del pedido hasta el registro de estado Facturado."},
+            {"label": "Alertas logísticas", "value": _format_count(logistical_orders.count()), "help": "Falta conductor, identificación, teléfono o placa."},
+        ]
+        return {
+            "cards": cards,
+            "charts": charts,
+            "tables": tables,
+            "operational": True,
+            "form": form,
+            "filters": filters,
+        }
+
+    sales = filtered_orders(Order.objects.filter(status="INVOICED"), filters, "invoice__date")
+    sales_lines = OrderItem.objects.filter(order__in=sales)
+    if filters.get("product"):
+        sales_lines = sales_lines.filter(product=filters["product"])
+    sales_total = sales_lines.aggregate(value=Sum("subtotal"))["value"] or Decimal(0)
+    invoiced_count = sales.count()
+    average_ticket = sales_total / invoiced_count if invoiced_count else Decimal(0)
+
+    comparison = None
+    if filters.get("start") and filters.get("end"):
+        days = (filters["end"] - filters["start"]).days + 1
+        prior_filters = dict(filters)
+        prior_filters["start"] = filters["start"] - timedelta(days=days)
+        prior_filters["end"] = filters["start"] - timedelta(days=1)
+        prior_sales = filtered_orders(
+            Order.objects.filter(status="INVOICED"), prior_filters, "invoice__date"
+        )
+        prior_lines = OrderItem.objects.filter(order__in=prior_sales)
+        if filters.get("product"):
+            prior_lines = prior_lines.filter(product=filters["product"])
+        prior_total = prior_lines.aggregate(value=Sum("subtotal"))["value"] or Decimal(0)
+        comparison = _delta(sales_total, prior_total)
+
+    active_customers = sales.values("customer_id").distinct().count()
+    recurring_customers = (
+        sales.values("customer_id")
+        .annotate(order_count=Count("pk", distinct=True))
+        .filter(order_count__gt=1)
+        .count()
+    )
+    new_customers = Customer.objects.all()
+    if filters.get("customer"):
+        new_customers = new_customers.filter(pk=filters["customer"].pk)
+    if filters.get("seller"):
+        new_customers = new_customers.filter(seller=filters["seller"])
+    if filters.get("city"):
+        new_customers = new_customers.filter(city=filters["city"])
+    if filters.get("start"):
+        new_customers = new_customers.filter(created_at__date__gte=filters["start"])
+    if filters.get("end"):
+        new_customers = new_customers.filter(created_at__date__lte=filters["end"])
+
+    granularity = filters.get("granularity") or "month"
+    truncation = {"day": TruncDay, "week": TruncWeek, "month": TruncMonth}[granularity]
+    trend = (
+        sales_lines.annotate(period=truncation("order__invoice__date"))
+        .values("period")
+        .annotate(value=Sum("subtotal"))
+        .order_by("period")
+        .values_list("period", "value")
+    )
+    charts.append(
+        chart(
+            f"Ventas facturadas · {granularity}",
+            [(_period_label(period.date() if hasattr(period, "date") else period, granularity), value) for period, value in trend],
+            True,
+            "line",
+            "invoice",
+            _filter_url(request, "invoice"),
+        )
+    )
+
+    state_counts = list(
+        order_qs.values("status")
+        .annotate(orders=Count("pk", distinct=True))
+        .order_by("status")
+        .values_list("status", "orders")
+    )
+    state_labels = dict(STATUS_CHOICES)
+    charts.append(chart("Pedidos recibidos por estado", [(state_labels[state], count) for state, count in state_counts], report="clientstate", href=_filter_url(request, "clientstate")))
+
+    sales_by_seller = list(
+        sales_lines.values("order__seller__name")
+        .annotate(value=Sum("subtotal"))
+        .order_by("-value")
+        .values_list("order__seller__name", "value")[:10]
+    )
+    sales_by_city = list(
+        sales_lines.values("order__delivery_city__name")
+        .annotate(value=Sum("subtotal"))
+        .order_by("-value")
+        .values_list("order__delivery_city__name", "value")[:10]
+    )
+    all_sales_by_customer = list(
+        sales_lines.values("order__customer_name")
+        .annotate(value=Sum("subtotal"))
+        .order_by("-value")
+        .values_list("order__customer_name", "value")
+    )
+    sales_by_customer = all_sales_by_customer[:10]
+    products = list(
+        sales_lines.values("product_name")
+        .annotate(value=Sum("subtotal"), units=Sum("quantity"))
+        .order_by("-value")
+        .values_list("product_name", "value", "units")[:10]
+    )
+    charts.extend(
+        [
+            chart("Ventas por vendedor", sales_by_seller, True, report="seller", href=_filter_url(request, "seller")),
+            chart("Ventas por ciudad", sales_by_city, True, report="city", href=_filter_url(request, "city")),
+            chart("Top 10 clientes", sales_by_customer, True, report="client", href=_filter_url(request, "client")),
+            chart("Ventas por producto antes de IVA", [(name, value) for name, value, _ in products], True, report="product", href=_filter_url(request, "product")),
+            chart("Unidades facturadas por producto", list(sales_lines.values("product_name").annotate(units=Sum("quantity")).order_by("-units").values_list("product_name", "units")[:10]), report="product", href=_filter_url(request, "product")),
+        ]
+    )
+    cumulative = Decimal(0)
+    pareto_rows = []
+    for (name, value) in sales_by_customer:
+        cumulative += value
+        pareto_rows.append((name, float(cumulative * 100 / sales_total) if sales_total else 0))
+    running_sales = Decimal(0)
+    pareto_customer_count = 0
+    for customer_index, (_, customer_sales) in enumerate(all_sales_by_customer, 1):
+        running_sales += customer_sales
+        if sales_total and running_sales >= sales_total * Decimal("0.8"):
+            pareto_customer_count = customer_index
+            break
+    charts.append(
+        chart_series(
+            "Pareto de clientes · participación acumulada (referencia 80%)",
+            [name for name, _ in pareto_rows],
+            [
+                {"label": "Participación acumulada", "values": [value for _, value in pareto_rows]},
+                {"label": "Referencia Pareto 80%", "values": [80 for _ in pareto_rows]},
+            ],
+            report="pareto",
+            href=_filter_url(request, "pareto"),
+        )
+    )
+
+    vat_rows = list(
+        sales_lines.values("order__includes_vat")
+        .annotate(value=Sum("subtotal"), orders=Count("order_id", distinct=True))
+        .order_by("order__includes_vat")
+        .values_list("order__includes_vat", "value")
+    )
+    charts.append(
+        chart(
+            "Operaciones facturadas con y sin IVA",
+            [("Con IVA" if has_vat else "Sin IVA", value or Decimal(0)) for has_vat, value in vat_rows],
+            True,
+            report="invoice",
+            href=_filter_url(request, "invoice"),
+        )
+    )
+    price_history = list(
+        sales_lines.values("order__invoice__date", "product_name", "unit_price")
+        .annotate(operations=Count("pk"))
+        .order_by("-order__invoice__date", "product_name", "unit_price")[:30]
+    )
+    price_history.reverse()
+    charts.append(
+        chart(
+            "Precios históricos facturados · valor unitario",
+            [
+                (f"{row['order__invoice__date']} · {row['product_name']}", row["unit_price"])
+                for row in price_history
+            ],
+            True,
+            "line",
+            "product",
+            _filter_url(request, "product"),
+        )
+    )
+
+    canceled = order_qs.filter(status="CANCELLED").count()
+    pending_invoice = order_qs.filter(status="BILLING")
+    pending_invoice_value = _subtotal_total(pending_invoice, filters)
+    received_orders = order_qs.count()
+
+    freight_orders = filtered_orders(
+        Order.objects.all(), filters, "dispatch__actual_date"
+    ).filter(dispatch__isnull=False)
+    freight = Dispatch.objects.filter(order__in=freight_orders).aggregate(
+        total=Sum("freight_total"), thermopor=Sum("freight_thermopor")
+    )
+    cards = [
+        {"label": "Ventas facturadas antes de IVA", "value": _format_money(sales_total), "help": "Por fecha de factura; no representa recaudo.", "href": _filter_url(request, "invoice")},
+        {"label": "Pedidos recibidos", "value": _format_count(received_orders), "help": "Por fecha de creación; incluye todos los estados.", "href": _filter_url(request, "clientstate")},
+        {"label": "Ticket promedio facturado", "value": _format_money(average_ticket), "help": "Ventas netas facturadas / pedidos facturados."},
+        {"label": "Variación frente al periodo anterior", "value": comparison or "Seleccione fechas para comparar", "help": "Compara intervalos de igual duración; no calcula si falta periodo."},
+        {"label": "Clientes nuevos registrados", "value": _format_count(new_customers.count()), "help": "Fecha de alta del maestro de clientes; no implica una venta."},
+        {"label": "Clientes activos / recurrentes", "value": f"{_format_count(active_customers)} / {_format_count(recurring_customers)}", "help": "Activos con factura en el periodo; recurrentes con más de una factura."},
+        {"label": "Clientes para alcanzar 80% de ventas", "value": f"{_format_count(pareto_customer_count)} / {_format_count(len(all_sales_by_customer))}" if sales_total else "—", "help": "Menor cantidad de clientes ordenados por ventas que alcanza el 80% acumulado."},
+        {"label": "Pedidos anulados", "value": _format_count(canceled), "help": "No se incluyen en ventas facturadas.", "href": _filter_url(request, "cancel", {"state": "CANCELLED"})},
+        {"label": "Pendiente de facturación", "value": _format_money(pending_invoice_value), "help": "Subtotal de pedidos en estado Para facturar; no es venta facturada.", "href": _filter_url(request, "state", {"state": "BILLING"})},
+        {"label": "Flete total / THERMOPOR", "value": f"{_format_money(freight['total'])} / {_format_money(freight['thermopor'])}", "help": "Fletes de despachos por fecha efectiva; se suma una vez por pedido.", "href": _filter_url(request, "freight")},
+    ]
+    vat_breakdown = list(
+        sales_lines.values("order__includes_vat")
+        .annotate(orders=Count("order_id", distinct=True), net=Sum("subtotal"))
+        .order_by("order__includes_vat")
+    )
+    tables = [
+        {
+            "title": "Distribución de operaciones por tratamiento de IVA",
+            "headers": ["Operación", "Pedidos facturados", "Ventas antes de IVA COP"],
+            "href": _filter_url(request, "invoice"),
+            "rows": [
+                [
+                    "Con IVA" if row["order__includes_vat"] else "Sin IVA",
+                    row["orders"],
+                    row["net"] or Decimal(0),
+                ]
+                for row in vat_breakdown
+            ],
+        }
+    ]
+    return {
+        "cards": cards,
+        "charts": charts,
+        "tables": tables,
+        "operational": False,
+        "form": form,
+        "filters": filters,
+    }
+
 
 @login_required
 def analytics(request, operational=False):
-    form=Filter(request.GET)
-    charts=[]
-    cards=[]
-    if form.is_valid():
-        d=form.cleaned_data
-        qs=Order.objects.all()
-        for key,field in (("customer","customer"),("seller","seller"),("city","delivery_city"),("mode","remittance_mode"),("state","status")):
-            if d.get(key): qs=qs.filter(**{field:d[key]})
-        if d.get("product"): qs=qs.filter(items__product=d["product"]).distinct()
-        order_qs=qs
-        if d.get("start"): order_qs=order_qs.filter(created_at__date__gte=d["start"])
-        if d.get("end"): order_qs=order_qs.filter(created_at__date__lte=d["end"])
-        if operational:
-            plan=stock_plan()
-            if d.get("product"): plan=[r for r in plan if r["product"]==d["product"]]
-            production=ProductionRecord.objects.all()
-            if d.get("product"): production=production.filter(product=d["product"])
-            if d.get("start"): production=production.filter(date__gte=d["start"])
-            else: production=production.filter(date__gte=timezone.localdate()-timedelta(days=29))
-            if d.get("end"): production=production.filter(date__lte=d["end"])
-            cards=[("Inventario físico",sum(r["physical"] for r in plan)),("Unidades reservadas",sum(r["reserved"] for r in plan)),("Disponibles",sum(r["available"] for r in plan)),("Pendientes de producir",sum(r["pending"] for r in plan))]
-            charts=[
-                chart("Faltantes por producto",[(r["product"].name,r["pending"]) for r in sorted(plan,key=lambda r:r["pending"],reverse=True)[:10] if r["pending"]]),
-                chart("Inventario comprometido",[(r["product"].name,r["reserved"]) for r in sorted(plan,key=lambda r:r["reserved"],reverse=True)[:10] if r["reserved"]]),
-                chart("Producción diaria",[(x[0].isoformat(),x[1]) for x in production.values("date").annotate(n=Sum("quantity")).order_by("date").values_list("date","n")],kind="line"),
-                chart("Producción por turno",[(f"Turno {x[0]}",x[1]) for x in production.values("shift").annotate(n=Sum("quantity")).order_by("shift").values_list("shift","n")]),
-            ]
-        else:
-            sales=qs.filter(status="INVOICED")
-            if d.get("start"): sales=sales.filter(invoice__date__gte=d["start"])
-            if d.get("end"): sales=sales.filter(invoice__date__lte=d["end"])
-            lines=OrderItem.objects.filter(order__in=sales)
-            if d.get("product"): lines=lines.filter(product=d["product"])
-            monthly=lines.annotate(month=TruncMonth("order__invoice__date")).values("month").annotate(n=Sum("subtotal")).order_by("month").values_list("month","n")
-            labels=dict(STATUS_CHOICES)
-            cards=[("Pedidos registrados",order_qs.count()),("Pedidos facturados",sales.count()),("Ventas antes de IVA",lines.aggregate(n=Sum("subtotal"))["n"] or 0),("Unidades facturadas",lines.aggregate(n=Sum("quantity"))["n"] or 0)]
-            charts=[
-                chart("Ventas mensuales antes de IVA",[(m.strftime("%Y-%m"),v) for m,v in monthly],True,"line"),
-                chart("Pedidos por estado",[(labels[k],v) for k,v in order_qs.values("status").annotate(n=Count("pk",distinct=True)).order_by("status").values_list("status","n")]),
-                chart("Ventas por vendedor",lines.values("order__seller__name").annotate(n=Sum("subtotal")).order_by("-n").values_list("order__seller__name","n")[:10],True),
-                chart("Principales clientes",lines.values("order__customer_name").annotate(n=Sum("subtotal")).order_by("-n").values_list("order__customer_name","n")[:10],True),
-                chart("Productos más vendidos",lines.values("product_name").annotate(n=Sum("quantity")).order_by("-n").values_list("product_name","n")[:10]),
-            ]
-    return render(request,"analytics.html",dict(form=form,charts=charts,cards=cards,operational=operational))
+    form = Filter(request.GET)
+    context = _analytics_context(request, operational, form) if form.is_valid() else {
+        "cards": [],
+        "charts": [],
+        "tables": [],
+        "operational": operational,
+        "form": form,
+        "filters": {},
+    }
+    return render(request, "analytics.html", context)
+
 
 @login_required
 def operations_analytics(request):
-    return analytics(request,operational=True)
+    return analytics(request, operational=True)
+
 
 @login_required
 def audit_log(request):
-    qs=AuditLog.objects.select_related("user").order_by("-created_at")
-    q=request.GET.get("q","").strip()
+    qs = AuditLog.objects.select_related("user").order_by("-created_at")
+    q = request.GET.get("q", "").strip()
     if q:
         from django.db.models import Q
-        qs=qs.filter(Q(action__icontains=q)|Q(entity__icontains=q)|Q(user__username__icontains=q))
-    return render(request,"audit.html",dict(page=Paginator(qs,40).get_page(request.GET.get("page")),q=q))
+
+        qs = qs.filter(Q(action__icontains=q) | Q(entity__icontains=q) | Q(user__username__icontains=q))
+    return render(request, "audit.html", {"page": Paginator(qs, 40).get_page(request.GET.get("page")), "q": q})

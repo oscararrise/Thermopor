@@ -1,13 +1,31 @@
-from io import BytesIO
 from decimal import Decimal
+from io import BytesIO
+
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from django.core.files.uploadedfile import SimpleUploadedFile
 from openpyxl import Workbook, load_workbook
-from .models import CustomUser, City, Seller, Customer, Product, Order, InventoryMovement, FreightApplication
-from .services import save_order, transition, record_production, save_invoice, save_dispatch
+
+from .models import (
+    City,
+    Customer,
+    CustomUser,
+    FreightApplication,
+    InventoryMovement,
+    Order,
+    Product,
+    Seller,
+)
 from .receivables import preview
+from .services import (
+    record_production,
+    save_dispatch,
+    save_invoice,
+    save_order,
+    transition,
+)
+
 
 class IntegrationTests(TestCase):
     def setUp(self):
@@ -47,10 +65,10 @@ class IntegrationTests(TestCase):
                 self.assertEqual(self.client.get(reverse(name)).status_code,200)
         for kind in ("clientes","productos","vendedores","ciudades","direcciones"):
             self.assertEqual(self.client.get(reverse("master",args=[kind])).status_code,200)
-        for report in ("plan","stock","client","seller","state","clientstate","month","shift","movement","dispatch","cancel","incomplete"):
+        for report in ("executive","plan","stock","pending","client","seller","city","product","pareto","invoice","state","clientstate","month","shift","movement","throughput","dispatch","freight","cancel","incomplete"):
             response=self.client.get(reverse("reports"),{"report":report,"export":"xlsx"})
             self.assertEqual(response.status_code,200,report)
-            self.assertEqual(load_workbook(BytesIO(response.content)).sheetnames,["Reporte","Filtros","Totales"])
+            self.assertEqual(load_workbook(BytesIO(response.content)).sheetnames,["Resumen","Detalle","Filtros","Totales"])
     def test_order_form_and_auth(self):
         url=reverse("order_new")
         data={"customer":self.customer.pk,"delivery_address":"Demo","delivery_city":self.city.pk,"seller":self.seller.pk,"includes_vat":"on","remittance_mode":"BRANDED","lines-TOTAL_FORMS":1,"lines-INITIAL_FORMS":0,"lines-MIN_NUM_FORMS":1,"lines-MAX_NUM_FORMS":100,"lines-0-product":self.product.pk,"lines-0-packages":1,"lines-0-quantity":10,"lines-0-unit_price":"5000"}
