@@ -30,6 +30,15 @@ body.industrial{display:grid;grid-template-columns:var(--side-width) minmax(0,1f
 .industrial .chart-panel .panel-head h2{margin:0;font-size:14px}
 .industrial .chart-panel .panel-head a{font-size:11px}
 .industrial .chart-panel .empty{padding:30px 12px}
+.chart-donut-layout{display:flex;align-items:center;justify-content:center;gap:20px;min-height:180px;padding:8px 0}
+.chart-donut{position:relative;display:grid;place-items:center;flex:0 0 142px;width:142px;height:142px;border-radius:50%}
+.chart-donut:after{position:absolute;inset:23%;border-radius:50%;background:#fff;content:""}
+.chart-donut>span{position:relative;z-index:1;max-width:90px;overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:750;font-variant-numeric:tabular-nums}
+.chart-donut-legend{display:grid;gap:7px;max-width:260px;margin:0;padding:0;list-style:none}
+.chart-donut-legend li{display:grid;grid-template-columns:9px minmax(0,1fr) auto;align-items:center;gap:7px;font-size:11px}
+.chart-legend-dot{width:9px;height:9px;border-radius:50%}
+.chart-donut-legend li strong{font-variant-numeric:tabular-nums}
 @media(max-width:1050px){.industrial .analytics-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.industrial .analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.industrial .analytics-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.industrial .analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.industrial .analytics-filters,.industrial .analytics-kpis{grid-template-columns:1fr}}
+@media(max-width:520px){.chart-donut-layout{gap:12px}.chart-donut{flex-basis:116px;width:116px;height:116px}.chart-donut-legend{max-width:calc(100% - 128px)}}

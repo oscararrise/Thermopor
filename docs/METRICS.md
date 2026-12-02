@@ -39,3 +39,9 @@
 - Los reportes ejecutivos, comerciales, de producción, inventario, logística, throughput producción/despacho y facturación (incluido Pareto) se generan con los filtros seleccionados en la URL.
 - El Excel contiene hojas **Resumen**, **Detalle**, **Filtros** y **Totales**, fecha/hora local de generación y formato numérico COP para valores monetarios.
 - Las hojas de inventario/plan son fotografías del saldo actual. La exportación no ejecuta movimientos y no incluye integración con SIIGO.
+
+## Visualizaciones
+
+- Comercial: tendencia temporal, rankings horizontales de vendedores/clientes/ciudades/productos, participación circular de vendedores y tratamiento de IVA, mezcla de estados y Pareto acumulado con referencia del 80%.
+- Operaciones: comparación temporal de producción y despachos, barras comparativas de demanda/disponible/por fabricar, mezcla circular de inventario libre/comprometido, participación por turno/estado y antigüedad por estado.
+- Los gráficos circulares incluyen leyenda y participación porcentual. Cuando Chart.js no está disponible, los gráficos de dona se representan con CSS y las tendencias/rankings conservan una vista de datos de respaldo.

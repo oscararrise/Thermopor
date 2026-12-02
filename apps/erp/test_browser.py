@@ -4,13 +4,35 @@ from unittest import skipUnless
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.urls import reverse
+from django.utils import timezone
 from playwright.sync_api import sync_playwright
+
+from .models import City, Customer, InvoiceReference, Order, OrderItem, Product, Seller
 
 
 @skipUnless(os.environ.get("RUN_BROWSER_TESTS")=="1","Activar RUN_BROWSER_TESTS=1 con Chromium instalado.")
 class BrowserTest(StaticLiveServerTestCase):
     def test_login_and_responsive(self):
         get_user_model().objects.create_user(username="browser",password="example-browser-password")
+        user=get_user_model().objects.get(username="browser")
+        city=City.objects.create(name="Cali",department="Valle")
+        seller=Seller.objects.create(name="Vendedor demo")
+        customer=Customer.objects.create(identification="001",name="Cliente demo",address="Calle 1",city=city,seller=seller,created_by=user)
+        product=Product.objects.create(name="Panel demo",list_price=100,vat_rate=19)
+        order=Order.objects.create(
+            number=1,customer=customer,customer_identification=customer.identification,
+            customer_name=customer.name,delivery_address=customer.address,delivery_city=city,
+            seller=seller,status="INVOICED",subtotal=100,vat=19,total=119,
+            created_by=user,updated_by=user,
+        )
+        OrderItem.objects.create(
+            order=order,product=product,product_code=str(product.code),
+            product_name=product.name,quantity=1,unit_price=100,vat_rate=19,
+            subtotal=100,vat=19,total=119,
+        )
+        InvoiceReference.objects.create(
+            order=order,number="FV-BROWSER",date=timezone.localdate(),user=user,
+        )
         with sync_playwright() as p:
             browser=p.chromium.launch()
             page=browser.new_page()
@@ -48,4 +70,6 @@ class BrowserTest(StaticLiveServerTestCase):
                     page.get_by_role("heading",name=title).wait_for()
                     self.assertTrue(page.locator(".analytics-filters").is_visible())
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
+                    if route=="analytics":
+                        self.assertTrue(page.locator(".chart-donut").first.is_visible())
             browser.close()

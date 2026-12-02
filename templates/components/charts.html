@@ -1,11 +1,22 @@
 <div class="analytics-grid">
  {% for chart in charts %}
-  <section class="card chart-panel" data-chart data-type="{{ chart.kind }}">
+  <section class="card chart-panel" data-chart data-type="{{ chart.kind }}" data-axis="{{ chart.axis }}" data-currency="{{ chart.currency|yesno:'true,false' }}">
    <div class="panel-head"><h2>{{ chart.title }}</h2>{% if chart.href %}<a href="{{ chart.href }}">Ver detalle</a>{% endif %}</div>
    {% if chart.rows %}
     <canvas aria-label="{{ chart.title }}" role="img"></canvas>
     <div class="fallback">
-     {% if chart.fallback_datasets %}
+      {% if chart.pie_segments %}
+       <div class="chart-donut-layout">
+        <div class="chart-donut" role="img" aria-label="{{ chart.title }}" style="background: {{ chart.donut_style }}">
+         <span>{{ chart.donut_total }}</span>
+        </div>
+        <ul class="chart-donut-legend">
+         {% for segment in chart.pie_segments %}
+          <li><span class="chart-legend-dot" style="background-color: {{ segment.color }}"></span><span>{{ segment.label }}</span><strong>{{ segment.percent|floatformat:1 }}%</strong></li>
+         {% endfor %}
+        </ul>
+       </div>
+      {% elif chart.fallback_datasets %}
       {% for dataset in chart.fallback_datasets %}
        <strong>{{ dataset.label }}</strong>
        {% for row in dataset.rows %}

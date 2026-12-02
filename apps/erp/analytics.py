@@ -24,15 +24,16 @@ from .reports import Filter, filtered_orders
 from .services import stock_plan
 
 
-def chart(title, rows, currency=False, kind="bar", report=None, href=""):
+def chart(title, rows, currency=False, kind="bar", report=None, href="", axis="x"):
     rows = list(rows)
     maximum = max([abs(float(value)) for _, value in rows] + [1])
-    return {
+    result = {
         "title": title,
         "currency": currency,
         "kind": kind,
         "report": report,
         "href": href,
+        "axis": axis,
         "rows": [
             {"label": str(label), "value": value, "maximum": maximum}
             for label, value in rows
@@ -41,6 +42,31 @@ def chart(title, rows, currency=False, kind="bar", report=None, href=""):
         "values": [float(value) for _, value in rows],
         "datasets": [{"label": title, "values": [float(value) for _, value in rows]}],
     }
+    if kind in ("pie", "doughnut") and rows:
+        colors = ["#155ba3", "#16836d", "#d27b16", "#7652a3", "#0891b2", "#be4563", "#6c8c42"]
+        total = sum((Decimal(str(value or 0)) for _, value in rows), Decimal(0))
+        angle = Decimal(0)
+        segments = []
+        stops = []
+        if total:
+            for index, (label, value) in enumerate(rows):
+                share = Decimal(str(value or 0)) * Decimal(100) / total
+                end = angle + share
+                color = colors[index % len(colors)]
+                segments.append(
+                    {
+                        "label": str(label),
+                        "value": value,
+                        "percent": float(share),
+                        "color": color,
+                    }
+                )
+                stops.append(f"{color} {angle:.3f}% {end:.3f}%")
+                angle = end
+        result["pie_segments"] = segments
+        result["donut_style"] = f"conic-gradient({', '.join(stops)})" if stops else ""
+        result["donut_total"] = total
+    return result
 
 
 def chart_series(title, labels, datasets, kind="line", report=None, href=""):
@@ -221,7 +247,7 @@ def _analytics_context(request, operational, form):
                 report="throughput",
                 href=_filter_url(request, "throughput"),
             ),
-            chart("Producción por producto", production_products),
+            chart("Producción por producto", production_products, axis="y"),
             chart(
                 "Producción por turno",
                 [(f"Turno {shift}", quantity) for shift, quantity in shifts],
@@ -236,7 +262,59 @@ def _analytics_context(request, operational, form):
         )
         state_labels = dict(STATUS_CHOICES)
         charts.append(
-            chart("Pedidos por estado", [(state_labels[key], count) for key, count in state_counts])
+            chart(
+                "Distribución de pedidos por estado",
+                [(state_labels[key], count) for key, count in state_counts],
+                kind="doughnut",
+                report="clientstate",
+                href=_filter_url(request, "clientstate"),
+            )
+        )
+        inventory_reserved = sum(row["reserved"] for row in plan)
+        inventory_free = sum(row["available"] for row in plan)
+        priority_products = sorted(
+            (item for item in plan if item["required"] or item["available"]),
+            key=lambda item: (item["required"], item["pending"]),
+            reverse=True,
+        )[:8]
+        charts.extend(
+            [
+                chart(
+                    "Composición del inventario físico",
+                    [("Libre", inventory_free), ("Comprometido", inventory_reserved)],
+                    kind="doughnut",
+                    report="stock",
+                    href=_filter_url(request, "stock"),
+                ),
+                chart_series(
+                    "Demanda, disponible y pendiente por producto",
+                    [row["product"].name for row in priority_products],
+                    [
+                        {
+                            "label": "Demanda",
+                            "values": [row["required"] for row in priority_products],
+                        },
+                        {
+                            "label": "Disponible",
+                            "values": [row["available"] for row in priority_products],
+                        },
+                        {
+                            "label": "Por fabricar",
+                            "values": [row["pending"] for row in priority_products],
+                        },
+                    ],
+                    kind="bar",
+                    report="pending",
+                    href=_filter_url(request, "pending"),
+                ),
+                chart(
+                    "Participación de la producción por turno",
+                    [(f"Turno {shift}", quantity) for shift, quantity in shifts],
+                    kind="doughnut",
+                    report="shift",
+                    href=_filter_url(request, "shift"),
+                ),
+            ]
         )
 
         current_orders = list(order_qs.values("pk", "status", "created_at"))
@@ -261,7 +339,7 @@ def _analytics_context(request, operational, form):
             )
             for state, ages in sorted(ages_by_state.items())
         ]
-        charts.append(chart("Antigüedad mediana por estado (días)", age_rows))
+        charts.append(chart("Antigüedad mediana por estado (días)", age_rows, axis="y"))
 
         invoiced = filtered_orders(
             Order.objects.filter(status="INVOICED"), filters, "invoice__date"
@@ -415,7 +493,15 @@ def _analytics_context(request, operational, form):
         .values_list("status", "orders")
     )
     state_labels = dict(STATUS_CHOICES)
-    charts.append(chart("Pedidos recibidos por estado", [(state_labels[state], count) for state, count in state_counts], report="clientstate", href=_filter_url(request, "clientstate")))
+    charts.append(
+    chart(
+        "Participación de pedidos recibidos por estado",
+        [(state_labels[state], count) for state, count in state_counts],
+        kind="doughnut",
+        report="clientstate",
+        href=_filter_url(request, "clientstate"),
+    )
+    )
 
     sales_by_seller = list(
         sales_lines.values("order__seller__name")
@@ -444,12 +530,32 @@ def _analytics_context(request, operational, form):
     )
     charts.extend(
         [
-            chart("Ventas por vendedor", sales_by_seller, True, report="seller", href=_filter_url(request, "seller")),
-            chart("Ventas por ciudad", sales_by_city, True, report="city", href=_filter_url(request, "city")),
-            chart("Top 10 clientes", sales_by_customer, True, report="client", href=_filter_url(request, "client")),
-            chart("Ventas por producto antes de IVA", [(name, value) for name, value, _ in products], True, report="product", href=_filter_url(request, "product")),
-            chart("Unidades facturadas por producto", list(sales_lines.values("product_name").annotate(units=Sum("quantity")).order_by("-units").values_list("product_name", "units")[:10]), report="product", href=_filter_url(request, "product")),
+            chart("Ventas por vendedor", sales_by_seller, True, report="seller", href=_filter_url(request, "seller"), axis="y"),
+            chart("Ventas por ciudad", sales_by_city, True, report="city", href=_filter_url(request, "city"), axis="y"),
+            chart("Top 10 clientes", sales_by_customer, True, report="client", href=_filter_url(request, "client"), axis="y"),
+            chart("Ventas por producto antes de IVA", [(name, value) for name, value, _ in products], True, report="product", href=_filter_url(request, "product"), axis="y"),
+            chart("Unidades facturadas por producto", list(sales_lines.values("product_name").annotate(units=Sum("quantity")).order_by("-units").values_list("product_name", "units")[:10]), report="product", href=_filter_url(request, "product"), axis="y"),
         ]
+    )
+    seller_share = list(
+        sales_lines.values("order__seller__name")
+        .annotate(value=Sum("subtotal"))
+        .order_by("-value")
+        .values_list("order__seller__name", "value")
+    )
+    if len(seller_share) > 5:
+        seller_share = seller_share[:5] + [
+            ("Otros vendedores", sum((value for _, value in seller_share[5:]), Decimal(0)))
+        ]
+    charts.append(
+        chart(
+            "Participación de ventas por vendedor",
+            seller_share,
+            True,
+            kind="doughnut",
+            report="seller",
+            href=_filter_url(request, "seller"),
+        )
     )
     cumulative = Decimal(0)
     pareto_rows = []
@@ -487,6 +593,7 @@ def _analytics_context(request, operational, form):
             "Operaciones facturadas con y sin IVA",
             [("Con IVA" if has_vat else "Sin IVA", value or Decimal(0)) for has_vat, value in vat_rows],
             True,
+            "doughnut",
             report="invoice",
             href=_filter_url(request, "invoice"),
         )

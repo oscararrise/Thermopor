@@ -95,6 +95,9 @@ class AnalyticsTests(TestCase):
     def card(self, response, label):
         return next(card for card in response.context["cards"] if card["label"] == label)
 
+    def chart(self, response, title):
+        return next(chart for chart in response.context["charts"] if chart["title"] == title)
+
     def test_invoiced_sales_use_lines_and_exclude_cancelled_orders(self):
         self.make_order(
             lines=[
@@ -116,6 +119,21 @@ class AnalyticsTests(TestCase):
         self.assertEqual(self.card(response, "Pedidos recibidos")["value"], "2")
         self.assertEqual(self.card(response, "Pedidos anulados")["value"], "1")
         self.assertEqual(self.card(response, "Ticket promedio facturado")["value"], "COP 150,00")
+        status_chart = self.chart(response, "Participación de pedidos recibidos por estado")
+        self.assertEqual(status_chart["kind"], "doughnut")
+        vat_chart = self.chart(response, "Operaciones facturadas con y sin IVA")
+        self.assertEqual(vat_chart["kind"], "doughnut")
+        self.assertEqual(sum(vat_chart["values"]), 150)
+        seller_chart = self.chart(response, "Participación de ventas por vendedor")
+        self.assertEqual(seller_chart["kind"], "doughnut")
+        self.assertEqual(sum(seller_chart["values"]), 150)
+        self.assertAlmostEqual(
+            sum(segment["percent"] for segment in vat_chart["pie_segments"]),
+            100,
+        )
+        self.assertContains(response, "chart-donut")
+        sales_rank = self.chart(response, "Ventas por vendedor")
+        self.assertEqual(sales_rank["axis"], "y")
 
     def test_combined_filters_and_comparison_to_equivalent_period(self):
         today = timezone.localdate()
@@ -220,6 +238,14 @@ class AnalyticsTests(TestCase):
         self.assertEqual(self.card(response, "Inventario libre")["value"], "5")
         self.assertEqual(self.card(response, "Neto por fabricar")["value"], "15")
         self.assertEqual(self.card(response, "Pedidos con faltante de inventario")["value"], "1")
+        stock_chart = self.chart(response, "Composición del inventario físico")
+        self.assertEqual(stock_chart["kind"], "doughnut")
+        self.assertEqual(stock_chart["values"], [5, 3])
+        comparison_chart = self.chart(response, "Demanda, disponible y pendiente por producto")
+        self.assertEqual(len(comparison_chart["datasets"]), 3)
+        self.assertEqual(comparison_chart["datasets"][0]["values"], [20])
+        self.assertEqual(comparison_chart["datasets"][1]["values"], [5])
+        self.assertEqual(comparison_chart["datasets"][2]["values"], [15])
         self.assertTrue(order.pk)
 
     def test_logistics_freight_is_counted_once_per_order(self):
