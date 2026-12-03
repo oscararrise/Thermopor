@@ -9,7 +9,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  const context=document.getElementById('screen-context');
  if(context)context.textContent=active?.textContent.trim()||document.querySelector('main h1')?.textContent.trim()||'Espacio de trabajo';
  for(const select of document.querySelectorAll('select')){
-  if(select.options.length<9)continue;
+  if(select.disabled || (select.id==='id_customer' && document.getElementById('customer-search')) || select.options.length<9)continue;
   const input=document.createElement('input');
   input.type='search';input.className='search-select';input.placeholder='Buscar opción…';input.setAttribute('aria-label','Buscar opciones');
   select.before(input);
