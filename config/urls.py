@@ -20,6 +20,7 @@ urlpatterns=[
     path("pedidos/<int:pk>/",v.order,name="order"),
     path("pedidos/<int:pk>/estado/",v.change_state,name="change_state"),
     path("pedidos/<int:pk>/transporte/",v.dispatch,name="dispatch"),
+    path("pedidos/<int:pk>/entrega/",v.delivery,name="delivery"),
     path("pedidos/<int:pk>/factura/",v.invoice,name="invoice"),
     path("pedidos/<int:pk>/remision/",v.remittance,name="remittance"),
     path("datos/cliente/<int:pk>/",v.customer_defaults,name="customer_defaults"),

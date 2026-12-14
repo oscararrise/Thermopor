@@ -53,7 +53,7 @@ class ProductionForm(forms.ModelForm):
 class DispatchForm(forms.ModelForm):
     class Meta:
         model=Dispatch
-        fields=("driver","driver_id_number","phone","plate","planned_date","freight_total","freight_thermopor","notes")
+        fields=("driver","driver_id_number","phone","plate","tracking_number","planned_date","freight_total","freight_thermopor","notes")
         widgets={"planned_date":forms.DateInput(attrs={"type":"date"},format="%Y-%m-%d")}
     def __init__(self,*args,late=False,**kwargs):
         super().__init__(*args,**kwargs)
@@ -71,7 +71,10 @@ class AdjustmentForm(forms.Form):
     kind=forms.ChoiceField(choices=[("INITIAL","Inicial"),("ADJUSTMENT","Ajuste"),("RETURN","Devolución")])
     reason=forms.CharField(label="Motivo")
     request_key=forms.UUIDField(widget=forms.HiddenInput)
-LABELS={"identification":"NIT / cédula","name":"Nombre","address":"Dirección","city":"Ciudad","phone":"Teléfono","contact":"Contacto","seller":"Vendedor","active":"Activo","list_price":"Precio sin IVA","vat_rate":"IVA (%)","user":"Usuario vinculado","department":"Departamento","customer":"Cliente","delivery_address":"Dirección de entrega","delivery_city":"Ciudad de entrega","purchase_order":"Orden de compra","notes":"Observaciones","includes_vat":"Aplicar IVA según condición fiscal","remittance_mode":"Formato de remisión","product":"Producto","packages":"Paquetes","quantity":"Cantidad","unit_price":"Precio unitario","date":"Fecha","shift":"Turno","driver":"Conductor","driver_id_number":"Cédula conductor","plate":"Placa","planned_date":"Fecha prevista","freight_total":"Flete total a pagar","freight_thermopor":"Flete Thermopor","number":"Número de factura"}
+class DeliveryForm(forms.Form):
+    delivered_date = forms.DateField(label="Fecha real de entrega", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
+
+LABELS={"tracking_number":"Número de guía / seguimiento","identification":"NIT / cédula","name":"Nombre","address":"Dirección","city":"Ciudad","phone":"Teléfono","contact":"Contacto","seller":"Vendedor","active":"Activo","list_price":"Precio sin IVA","vat_rate":"IVA (%)","user":"Usuario vinculado","department":"Departamento","customer":"Cliente","delivery_address":"Dirección de entrega","delivery_city":"Ciudad de entrega","purchase_order":"Orden de compra","notes":"Observaciones","includes_vat":"Aplicar IVA según condición fiscal","remittance_mode":"Formato de remisión","product":"Producto","packages":"Paquetes","quantity":"Cantidad","unit_price":"Precio unitario","date":"Fecha","shift":"Turno","driver":"Conductor","driver_id_number":"Cédula conductor","plate":"Placa","planned_date":"Fecha prevista de despacho","freight_total":"Flete total a pagar","freight_thermopor":"Flete Thermopor","number":"Número de factura"}
 def translate(form):
     for name,field in form.fields.items():
         if name in LABELS:

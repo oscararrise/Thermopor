@@ -170,6 +170,8 @@ def transition(order_id,target,user,expected_version,reason=""):
     cancel=target=="CANCELLED" and previous in ("ORDER","PRODUCTION","DISPATCH","BILLING")
     if NEXT.get(previous)!=target and not backwards and not cancel:
         raise ValidationError("Transición no permitida.")
+    if cancel and Dispatch.objects.filter(order=order, delivered_date__isnull=False).exists():
+        raise ValidationError("No se puede anular un pedido con entrega confirmada.")
     if (backwards or cancel) and not reason.strip():
         raise ValidationError("Indique el motivo.")
     if previous=="PRODUCTION" and target=="DISPATCH":
@@ -224,7 +226,7 @@ def save_dispatch(order_id,data,user,expected_version=None):
         raise ValidationError("El pedido cambió. Recargue.")
     obj=Dispatch.objects.get(order=order)
     before=snapshot(obj)
-    allowed=("driver","driver_id_number","phone","plate","notes")
+    allowed=("driver","driver_id_number","phone","plate","tracking_number","notes")
     if order.status=="DISPATCH":
         allowed+=("planned_date","freight_total","freight_thermopor")
     for k,v in data.items():
@@ -238,6 +240,27 @@ def save_dispatch(order_id,data,user,expected_version=None):
     order.save(update_fields=["version","updated_by","updated_at"])
     audit(user,"dispatch.edit",obj,{"before":before,"after":snapshot(obj)})
     return obj
+
+@transaction.atomic
+def confirm_delivery(order_id, delivered_date, user, expected_version):
+    order = Order.objects.select_for_update().get(pk=order_id)
+    if order.version != expected_version:
+        raise ValidationError("El pedido cambió. Recargue.")
+    dispatch = Dispatch.objects.filter(order=order).first()
+    if order.status not in ("BILLING", "INVOICED") or not dispatch or not dispatch.actual_date:
+        raise ValidationError("Primero registre el despacho efectivo.")
+    if dispatch.delivered_date:
+        raise ValidationError("La entrega ya fue confirmada.")
+    if not dispatch.actual_date <= delivered_date <= timezone.localdate():
+        raise ValidationError("La entrega debe estar entre el despacho efectivo y hoy.")
+    dispatch.delivered_date = delivered_date
+    dispatch.delivered_by = user
+    dispatch.save(update_fields=["delivered_date", "delivered_by"])
+    order.version += 1
+    order.updated_by = user
+    order.save(update_fields=["version", "updated_by", "updated_at"])
+    audit(user, "dispatch.delivered", dispatch, {"date": delivered_date.isoformat()})
+    return dispatch
 
 @transaction.atomic
 def save_invoice(order_id,data,user,expected_version=None):

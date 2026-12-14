@@ -115,10 +115,10 @@ class AnalyticsTests(TestCase):
             {"start": today.isoformat(), "end": today.isoformat()},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.card(response, "Ventas facturadas antes de IVA")["value"], "COP 150,00")
+        self.assertEqual(self.card(response, "Ventas facturadas antes de IVA")["value"], "$ 150,00")
         self.assertEqual(self.card(response, "Pedidos recibidos")["value"], "2")
         self.assertEqual(self.card(response, "Pedidos anulados")["value"], "1")
-        self.assertEqual(self.card(response, "Ticket promedio facturado")["value"], "COP 150,00")
+        self.assertEqual(self.card(response, "Ticket promedio facturado")["value"], "$ 150,00")
         status_chart = self.chart(response, "Participación de pedidos recibidos por estado")
         self.assertEqual(status_chart["kind"], "doughnut")
         vat_chart = self.chart(response, "Operaciones facturadas con y sin IVA")
@@ -161,7 +161,7 @@ class AnalyticsTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.card(response, "Ventas facturadas antes de IVA")["value"], "COP 100,00")
+        self.assertEqual(self.card(response, "Ventas facturadas antes de IVA")["value"], "$ 100,00")
         self.assertEqual(
             self.card(response, "Variación frente al periodo anterior")["value"],
             "+100,0 %",
@@ -197,7 +197,7 @@ class AnalyticsTests(TestCase):
     def test_quick_ranges_period_without_rows_and_zero_division(self):
         response = self.client.get(reverse("analytics"), {"quick": "7d"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.card(response, "Ticket promedio facturado")["value"], "COP 0,00")
+        self.assertEqual(self.card(response, "Ticket promedio facturado")["value"], "$ 0,00")
         self.assertEqual(
             self.card(response, "Variación frente al periodo anterior")["value"],
             "0,0 %",
@@ -223,7 +223,7 @@ class AnalyticsTests(TestCase):
             ],
         )
         self.assertIn(f"start={today.isoformat()}", commercial.context["export_url"])
-        self.assertIn("report=executive", commercial.context["export_url"])
+        self.assertIn("report=invoice", commercial.context["export_url"])
         self.assertIn("export=xlsx", commercial.context["export_url"])
         self.assertEqual(
             [group["title"] for group in commercial.context["chart_groups"]],
@@ -243,7 +243,7 @@ class AnalyticsTests(TestCase):
                 "Neto por fabricar",
             ],
         )
-        self.assertIn("report=throughput", operations.context["export_url"])
+        self.assertIn("report=dispatch", operations.context["export_url"])
         self.assertContains(commercial, "Refinar análisis")
         self.assertContains(operations, "Distribución y participación")
 
@@ -314,7 +314,7 @@ class AnalyticsTests(TestCase):
         response = self.client.get(
             reverse("analytics"), {"start": today.isoformat(), "end": today.isoformat()}
         )
-        self.assertIn("COP 2.500,00 / COP 1.500,00", self.card(response, "Flete total / THERMOPOR")["value"])
+        self.assertIn("$ 2.500,00 / $ 1.500,00", self.card(response, "Flete total / THERMOPOR")["value"])
         operations = self.client.get(
             reverse("operations_analytics"),
             {"start": today.isoformat(), "end": today.isoformat()},
@@ -349,7 +349,7 @@ class AnalyticsTests(TestCase):
         self.assertEqual(workbook.sheetnames, ["Resumen", "Detalle", "Filtros", "Totales"])
         self.assertEqual(workbook["Resumen"]["A2"].value, "Generado")
         self.assertEqual(workbook["Detalle"]["A1"].value, "Pedido")
-        self.assertEqual(workbook["Detalle"]["F2"].number_format, '"COP" #,##0.00')
+        self.assertEqual(workbook["Detalle"]["F2"].number_format, '"$" #,##0.00')
         self.assertEqual(workbook["Detalle"].auto_filter.ref, "A1:H2")
         filtered = self.client.get(
             reverse("reports"),
@@ -359,14 +359,43 @@ class AnalyticsTests(TestCase):
         self.assertEqual(detail.max_column, 10)
         self.assertEqual(detail["F2"].value, "Panel B")
         self.assertEqual(detail["H2"].value, Decimal("50.00"))
-        executive = self.client.get(
-            reverse("reports"), {"report": "executive", "export": "xlsx"}
-        )
-        summary = load_workbook(BytesIO(executive.content))["Resumen"]
-        self.assertIn(
-            "Ventas facturadas antes de IVA COP",
-            [cell.value for cell in summary["A"]],
-        )
+        removed = self.client.get(reverse("reports"), {"report": "executive", "export": "xlsx"})
+        self.assertEqual(removed.status_code, 404)
+
+    def test_overdue_and_service_time_use_real_dates(self):
+        from .operations import service_times, alert_filters
+        today=timezone.localdate()
+        overdue=self.make_order(status="DISPATCH")
+        Dispatch.objects.create(order=overdue,planned_date=today-timedelta(days=2),user=self.user)
+        unscheduled=self.make_order(status="DISPATCH")
+        Dispatch.objects.create(order=unscheduled,user=self.user)
+        due_today=self.make_order(status="DISPATCH")
+        Dispatch.objects.create(order=due_today,planned_date=today,user=self.user)
+        delivered=self.make_order(lines=[(self.product,Decimal("100"),1),(self.product,Decimal("100"),2),(self.second_product,Decimal("50"),1)])
+        Order.objects.filter(pk=delivered.pk).update(created_at=timezone.now()-timedelta(days=5))
+        Dispatch.objects.create(order=delivered,actual_date=today-timedelta(days=3),delivered_date=today,user=self.user,delivered_by=self.user)
+        in_transit=self.make_order()
+        Order.objects.filter(pk=in_transit.pk).update(created_at=timezone.now()-timedelta(days=4))
+        Dispatch.objects.create(order=in_transit,actual_date=today-timedelta(days=1),user=self.user)
+        filters={key: condition for key,_,condition in alert_filters(today)}
+        self.assertEqual(list(Order.objects.filter(filters["overdue"])),[overdue])
+        self.assertEqual(list(Order.objects.filter(filters["unscheduled"])),[unscheduled])
+        self.assertEqual(list(Order.objects.filter(filters["delivered"])),[delivered])
+        self.assertEqual(list(Order.objects.filter(filters["in_transit"])),[in_transit])
+        customers,products=service_times(Order.objects.all())
+        self.assertEqual(customers[0][1:],[2,Decimal("2.5"),1,Decimal("5.0")])
+        self.assertEqual(products[0][1:],[2,Decimal("2.5"),1,Decimal("5.0")])
+        self.assertEqual(products[1][1:],[1,Decimal("2.0"),1,Decimal("5.0")])
+        response=self.client.get(reverse("operations_analytics"))
+        self.assertContains(response,"Tiempo promedio de atención por artículo")
+        self.assertContains(response,"2,5")
+        self.assertContains(self.client.get(reverse("orders"),{"alert":"overdue"}),"Despacho atrasado")
+
+    def test_pareto_of_products_uses_all_sales_and_not_top_ten_total(self):
+        from .operations import pareto_rows
+        rows=pareto_rows([("A",Decimal("70")),("B",Decimal("20")),("C",Decimal("10"))])
+        self.assertEqual(rows[1][2:],[Decimal("20.0"),Decimal("90.0")])
+        self.assertEqual(rows[-1][-1],Decimal("100.0"))
 
     def test_analytics_requires_authentication(self):
         self.client.logout()

@@ -3,7 +3,7 @@ const form=document.querySelector('#order-form');
 if(!form)return;
 const total=document.querySelector('#id_lines-TOTAL_FORMS'), list=document.querySelector('#line-list');
 const customer=document.querySelector('#id_customer'), addresses=document.querySelector('#delivery-options');
-const money=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',minimumFractionDigits:2});
+const money=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:'always'});
 let choices=[];
 const search=document.querySelector('#customer-search');
 if(search && !customer.disabled){

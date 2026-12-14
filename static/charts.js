@@ -19,7 +19,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     tension:.25,
     fill:false
    }));
-   const currencyLabel=value=>`COP ${new Intl.NumberFormat('es-CO',{maximumFractionDigits:0}).format(value)}`;
+   const currencyLabel=value=>`$ ${new Intl.NumberFormat('es-CO',{useGrouping:"always",minimumFractionDigits:2,maximumFractionDigits:2}).format(value)}`;
    new Chart(canvas,{
     type:panel.dataset.type,
     data:{labels,datasets},
@@ -31,17 +31,17 @@ document.addEventListener('DOMContentLoaded',()=>{
      plugins:{
       legend:{display:circular||series.length>1,position:'bottom',labels:{boxWidth:10,padding:12}},
       tooltip:{callbacks:{label:context=>{
-       const value=context.parsed?.y??context.parsed;
+       const value=circular?context.parsed:context.parsed?.[panel.dataset.axis==='y'?'x':'y']??context.parsed;
        if(circular){
         const total=context.dataset.data.reduce((sum,item)=>sum+Number(item||0),0);
         const share=total?` (${new Intl.NumberFormat('es-CO',{maximumFractionDigits:1}).format(value*100/total)}%)`:'';
-        return `${context.label}: ${currency?currencyLabel(value):new Intl.NumberFormat('es-CO').format(value)}${share}`;
+        return `${context.label}: ${currency?currencyLabel(value):new Intl.NumberFormat('es-CO',{useGrouping:'always'}).format(value)}${share}`;
        }
-       return `${context.dataset.label}: ${currency?currencyLabel(value):new Intl.NumberFormat('es-CO').format(value)}`;
+       return `${context.dataset.label}: ${currency?currencyLabel(value):new Intl.NumberFormat('es-CO',{useGrouping:'always'}).format(value)}`;
       }}}
      },
      scales:circular?{}:{
-      [panel.dataset.axis==='y'?'x':'y']:{beginAtZero:true,grid:{color:'#e2e8f0'},ticks:{callback:value=>currency?currencyLabel(value):new Intl.NumberFormat('es-CO').format(value)}},
+      [panel.dataset.axis==='y'?'x':'y']:{beginAtZero:true,grid:{color:'#e2e8f0'},ticks:{callback:value=>currency?currencyLabel(value):new Intl.NumberFormat('es-CO',{useGrouping:'always'}).format(value)}},
       [panel.dataset.axis==='y'?'y':'x']:{grid:{display:false}}
      }
     }

@@ -4,13 +4,14 @@
  <div><p class="eyebrow">ANALYTICS / REPORTES</p><h1>{{ title }}</h1></div>
  <a class="button secondary" href="{% url 'analytics' %}">Dashboard comercial</a>
 </div>
+<nav class="filters" aria-label="Reportes disponibles">{% for key,name in reports %}<a class="button {% if key != kind %}secondary{% endif %}" href="?report={{ key }}"{% if key == kind %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 <form class="card fields analytics-filters" method="get">
- <p><label for="report-kind">Reporte</label><select id="report-kind" name="report">{% for key,name in reports %}<option value="{{ key }}" {% if key == kind %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></p>
+ <input type="hidden" name="report" value="{{ kind }}">
  {{ form.as_p }}
  {{ form.non_field_errors }}
  <div><button name="consult" value="1">Consultar</button> <button class="secondary" name="export" value="xlsx">Exportar Excel</button></div>
 </form>
-<p class="muted">{{ count }} filas{% if count > 500 %}; la vista muestra las primeras 500 y Excel incluye el conjunto completo{% endif %}. Los indicadores de inventario son saldos actuales; los filtros comerciales no cambian existencias. Los datos de cartera externa no representan recaudo registrado en este ERP.</p>
+<p class="muted">{{ count }} filas{% if count > 500 %}; la vista muestra las primeras 500 y Excel incluye el conjunto completo{% endif %}. {% if kind == "plan" %}Los saldos de inventario son actuales.{% elif kind == "invoice" %}El periodo se aplica a la fecha de factura; las ventas no representan recaudo.{% else %}El periodo se aplica a la creación del pedido. Atraso: días después de la fecha prevista de despacho, solo para despachos pendientes.{% endif %}</p>
 <div class="card table-wrap">
  <table>
   <thead><tr>{% for header in headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>

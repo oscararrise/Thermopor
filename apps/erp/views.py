@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from . import forms as f, models as m, services as s
+from .operations import ALERTS, alert_filters, delivery_state
 
 MASTER={"clientes":(m.Customer,f.CustomerForm,"Clientes"),"productos":(m.Product,f.ProductForm,"Productos"),"vendedores":(m.Seller,f.SellerForm,"Vendedores"),"ciudades":(m.City,f.CityForm,"Ciudades"),"direcciones":(m.DeliveryAddress,f.AddressForm,"Direcciones")}
 def show_error(request,error):
@@ -22,7 +23,7 @@ def dashboard(request):
     counts={x["status"]:x["n"] for x in orders.values("status").annotate(n=Count("pk"))}
     plan=s.stock_plan()
     month=timezone.localdate().replace(day=1)
-    cards=[("Pedidos activos",sum(counts.get(x,0) for x in s.NEXT),"orders"),("Para producción",counts.get("PRODUCTION",0),"plan"),("Para despachar",counts.get("DISPATCH",0),"orders"),("Para facturar",counts.get("BILLING",0),"orders"),("Ventas netas facturadas del mes (COP)",orders.filter(status="INVOICED",invoice__date__gte=month,invoice__date__lte=timezone.localdate()).aggregate(v=Sum("subtotal"))["v"] or 0,"orders"),("Valor de pedidos activos (COP)",orders.filter(status__in=s.NEXT.keys()).aggregate(v=Sum("total"))["v"] or 0,"orders"),("Pedidos finalizados",counts.get("INVOICED",0),"orders"),("Unidades por producir",sum(x["pending"] for x in plan),"plan"),("Producción hoy",m.ProductionRecord.objects.filter(date=timezone.localdate()).aggregate(v=Sum("quantity"))["v"] or 0,"production"),("Productos con faltantes",sum(x["pending"]>0 for x in plan),"plan")]
+    cards=[("Pedidos activos",sum(counts.get(x,0) for x in s.NEXT),"orders"),("Para producción",counts.get("PRODUCTION",0),"plan"),("Para despachar",counts.get("DISPATCH",0),"orders"),("Para facturar",counts.get("BILLING",0),"orders"),("Ventas netas facturadas del mes (COP)",orders.filter(status="INVOICED",invoice__date__gte=month,invoice__date__lte=timezone.localdate()).aggregate(v=Sum("subtotal"))["v"] or 0,"orders"),("Valor de pedidos activos (COP)",orders.filter(status__in=s.NEXT.keys()).aggregate(v=Sum("total"))["v"] or 0,"orders"),("Pedidos facturados",counts.get("INVOICED",0),"orders"),("Unidades por producir",sum(x["pending"] for x in plan),"plan"),("Producción hoy",m.ProductionRecord.objects.filter(date=timezone.localdate()).aggregate(v=Sum("quantity"))["v"] or 0,"production"),("Productos con faltantes",sum(x["pending"]>0 for x in plan),"plan")]
     from .analytics import chart
     from django.db.models.functions import TruncMonth
     from datetime import timedelta
@@ -45,8 +46,9 @@ def dashboard(request):
         ("Para despachar",counts.get("DISPATCH",0),"dispatch","Con inventario reservado",reverse("orders")+"?state=DISPATCH"),
         ("Para facturar",counts.get("BILLING",0),"billing","Despachados sin cierre",reverse("orders")+"?state=BILLING"),
     ]
+    alerts = [(label, orders.filter(condition).count(), reverse("orders")+"?alert="+key) for key, label, condition in alert_filters(today)]
     return render(request,"dashboard.html",{"cards":cards,"secondary_cards":cards[:1]+cards[4:],"priority":priority,"charts":charts,
-        "orders":orders.select_related("seller").order_by("-created_at")[:6],"today":today,
+        "alerts":alerts,"orders":orders.select_related("seller","dispatch").order_by("-created_at")[:6],"today":today,
         "shortages":sum(x["pending"]>0 for x in plan),"units_pending":sum(x["pending"] for x in plan)})
 
 @login_required
@@ -93,17 +95,26 @@ def master(request,kind,pk=None):
 
 @login_required
 def orders(request):
-    qs=m.Order.objects.select_related("seller").order_by("-created_at")
+    qs=m.Order.objects.select_related("seller","dispatch").order_by("-created_at")
     state=request.GET.get("state","")
     q=request.GET.get("q","")
     if state in dict(m.STATUS_CHOICES):
         qs=qs.filter(status=state)
+    alert=request.GET.get("alert","")
+    today=timezone.localdate()
+    conditions={key: condition for key, _, condition in alert_filters(today)}
+    if alert in conditions:
+        qs=qs.filter(conditions[alert])
     if q:
-        query=Q(customer_name__icontains=q)|Q(customer_identification__icontains=q)
+        query=Q(customer_name__icontains=q)|Q(customer_identification__icontains=q)|Q(dispatch__tracking_number__icontains=q)
         if q.isdecimal() and len(q)<=18:
             query|=Q(number=int(q))
         qs=qs.filter(query)
-    return render(request,"orders.html",{"page":Paginator(qs,25).get_page(request.GET.get("page")),"states":m.STATUS_CHOICES,"state":state,"q":q})
+    page=Paginator(qs,25).get_page(request.GET.get("page"))
+    for entry in page:
+        entry.delivery_status=delivery_state(entry,today)
+        entry.overdue_days=(today-entry.dispatch.planned_date).days if entry.delivery_status=="Despacho atrasado" else 0
+    return render(request,"orders.html",{"page":page,"states":m.STATUS_CHOICES,"state":state,"q":q,"alert":alert,"alerts":ALERTS})
 
 @login_required
 def order(request,pk=None):
@@ -125,13 +136,16 @@ def order(request,pk=None):
                 show_error(request,error)
     elif request.method=="POST":
         messages.error(request,"Información comercial bloqueada.")
-    dispatch_form=invoice_form=None
-    if obj and obj.status in ("DISPATCH","BILLING","INVOICED"):
-        dispatch_form=f.translate(f.DispatchForm(instance=obj.dispatch,late=obj.status!="DISPATCH"))
+    dispatch_form=invoice_form=delivery_form=None
+    dispatch_obj=getattr(obj,"dispatch",None)
+    if dispatch_obj and obj.status in ("DISPATCH","BILLING","INVOICED"):
+        dispatch_form=f.translate(f.DispatchForm(instance=dispatch_obj,late=obj.status!="DISPATCH"))
+    if dispatch_obj and obj.status in ("BILLING","INVOICED") and dispatch_obj.actual_date and not dispatch_obj.delivered_date:
+        delivery_form=f.DeliveryForm(initial={"delivered_date":timezone.localdate()})
     if obj and obj.status=="BILLING":
         invoice_form=f.translate(f.InvoiceForm(instance=m.InvoiceReference.objects.filter(order=obj).first()))
     labels=dict(m.STATUS_CHOICES)
-    return render(request,"order.html",{"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj else None,"cancel":obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING"),"states":m.STATUS_CHOICES})
+    return render(request,"order.html",{"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj else None,"cancel":obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
 
 @login_required
 @require_POST
@@ -148,14 +162,29 @@ def change_state(request,pk):
 @require_POST
 def dispatch(request,pk):
     obj=get_object_or_404(m.Order,pk=pk)
-    if obj.status not in ("DISPATCH","BILLING","INVOICED"):
-        messages.error(request,"Transporte bloqueado.")
+    if obj.status not in ("DISPATCH","BILLING","INVOICED") or not getattr(obj,"dispatch",None):
+        messages.error(request,"Transporte bloqueado o sin registro de despacho.")
         return redirect("order",pk=pk)
     form=f.DispatchForm(request.POST,instance=obj.dispatch,late=obj.status!="DISPATCH")
     if form.is_valid():
         try:
             s.save_dispatch(pk,form.cleaned_data,request.user,int(request.POST.get("version","-1")))
             messages.success(request,"Transporte guardado.")
+        except (ValidationError,IntegrityError,ValueError) as error:
+            show_error(request,error)
+    else:
+        messages.error(request,form.errors.as_text())
+    return redirect("order",pk=pk)
+
+@login_required
+@require_POST
+def delivery(request,pk):
+    get_object_or_404(m.Order,pk=pk)
+    form=f.DeliveryForm(request.POST)
+    if form.is_valid():
+        try:
+            s.confirm_delivery(pk,form.cleaned_data["delivered_date"],request.user,int(request.POST.get("version","-1")))
+            messages.success(request,"Entrega confirmada.")
         except (ValidationError,IntegrityError,ValueError) as error:
             show_error(request,error)
     else:

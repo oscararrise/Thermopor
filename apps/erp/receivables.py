@@ -143,7 +143,7 @@ def export(header,rows,confirmed):
     for row in ws.iter_rows(min_row=2,min_col=len(header)+2,max_col=len(header)+5):
         for cell in row:
             if isinstance(cell.value,(int,float,Decimal)):
-                cell.number_format='#,##0.00'
+                cell.number_format='"$" #,##0.00'
     stream=BytesIO()
     wb.save(stream)
     return stream.getvalue()

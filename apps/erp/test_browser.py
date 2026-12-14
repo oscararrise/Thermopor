@@ -34,7 +34,7 @@ class BrowserTest(StaticLiveServerTestCase):
             order=order,number="FV-BROWSER",date=timezone.localdate(),user=user,
         )
         with sync_playwright() as p:
-            browser=p.chromium.launch()
+            browser=p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
             page=browser.new_page()
             page.goto(self.live_server_url+reverse("login"))
             page.locator("#id_username").fill("browser")
@@ -45,7 +45,7 @@ class BrowserTest(StaticLiveServerTestCase):
                 page.set_viewport_size({"width":width,"height":900})
                 page.goto(self.live_server_url+reverse("dashboard"))
                 page.get_by_role("heading",name="Centro de operaciones").wait_for()
-                self.assertEqual(page.locator(".priority-card").count(),4)
+                self.assertEqual(page.locator('.priority-grid[aria-label="Colas de trabajo"] .priority-card').count(),4)
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
                 if width<=900:
                     toggle=page.get_by_role("button",name="Mostrar u ocultar navegación")
@@ -88,7 +88,7 @@ class BrowserTest(StaticLiveServerTestCase):
         Customer.objects.create(identification="009876",name="Beatriz",address="Calle 2",city=city,seller=seller,created_by=user)
         product=Product.objects.create(name="Panel demo",list_price=100,vat_rate=19)
         with sync_playwright() as p:
-            browser=p.chromium.launch()
+            browser=p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
             page=browser.new_page()
             page.goto(self.live_server_url+reverse("login"))
             page.locator("#id_username").fill("order-browser")

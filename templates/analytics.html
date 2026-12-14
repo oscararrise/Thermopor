@@ -1,4 +1,4 @@
-{% extends 'base.html' %}
+{% extends 'base.html' %}{% load erp_format %}
 {% load static %}
 {% block content %}
 <div class="executive-dashboard">
@@ -89,7 +89,7 @@
    <div class="panel-head"><div><p class="section-kicker">DETALLE</p><h2>{{ table.title }}</h2></div>{% if table.href %}<a href="{{ table.href }}">Ver reporte <span aria-hidden="true">→</span></a>{% endif %}</div>
    <div class="table-wrap"><table>
     <thead><tr>{% for header in table.headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for row in table.rows %}<tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
+    <tbody>{% for row in table.rows %}<tr>{% for value, header in row|with_headers:table.headers %}<td>{{ value|report_value:header }}</td>{% endfor %}</tr>
     {% empty %}<tr><td colspan="{{ table.headers|length }}">No hay datos pendientes para estos filtros.</td></tr>{% endfor %}</tbody>
    </table></div>
   </section>

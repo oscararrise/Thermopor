@@ -65,10 +65,87 @@ class IntegrationTests(TestCase):
                 self.assertEqual(self.client.get(reverse(name)).status_code,200)
         for kind in ("clientes","productos","vendedores","ciudades","direcciones"):
             self.assertEqual(self.client.get(reverse("master",args=[kind])).status_code,200)
-        for report in ("executive","plan","stock","pending","client","seller","city","product","pareto","invoice","state","clientstate","month","shift","movement","throughput","dispatch","freight","cancel","incomplete"):
+        for report in ("invoice","plan","dispatch"):
             response=self.client.get(reverse("reports"),{"report":report,"export":"xlsx"})
             self.assertEqual(response.status_code,200,report)
             self.assertEqual(load_workbook(BytesIO(response.content)).sheetnames,["Resumen","Detalle","Filtros","Totales"])
+    def test_delivery_is_independent_of_invoice_and_inventory(self):
+        from datetime import timedelta
+        from django.core.exceptions import ValidationError
+        from .models import Dispatch, AuditLog
+        from .services import confirm_delivery
+        o=self.invoiced()
+        today=timezone.localdate()
+        self.assertIsNone(o.dispatch.delivered_date)
+        movement_count=InventoryMovement.objects.count()
+        with self.assertRaises(ValidationError):
+            confirm_delivery(o.pk,today+timedelta(days=1),self.user,o.version)
+        with self.assertRaises(ValidationError):
+            confirm_delivery(o.pk,today-timedelta(days=1),self.user,o.version)
+        with self.assertRaises(ValidationError):
+            confirm_delivery(o.pk,today,self.user,o.version-1)
+        save_dispatch(o.pk,{"tracking_number":"000123-A"},self.user,o.version)
+        o.refresh_from_db()
+        self.assertContains(self.client.get(reverse("order",args=[o.pk])),"Marcar como entregado")
+        response=self.client.post(reverse("delivery",args=[o.pk]),{"version":o.version,"delivered_date":today.isoformat()})
+        self.assertEqual(response.status_code,302)
+        o.refresh_from_db()
+        delivery=Dispatch.objects.get(order=o)
+        self.assertEqual(delivery.delivered_date,today)
+        self.assertEqual(delivery.delivered_by,self.user)
+        self.assertEqual(delivery.tracking_number,"000123-A")
+        self.assertEqual(o.status,"INVOICED")
+        self.assertEqual(InventoryMovement.objects.count(),movement_count)
+        self.assertTrue(AuditLog.objects.filter(action="dispatch.delivered",user=self.user).exists())
+        with self.assertRaises(ValidationError):
+            confirm_delivery(o.pk,today,self.user,o.version)
+        self.assertContains(self.client.get(reverse("orders"),{"alert":"delivered","q":"000123-A"}),"000123-A")
+        self.assertContains(self.client.get(reverse("order",args=[o.pk])),"Entrega confirmada")
+        self.assertNotContains(self.client.get(reverse("orders"),{"alert":"in_transit"}),"000123-A")
+        self.assertContains(self.client.get(reverse("remittance",args=[o.pk])),"000123-A")
+
+    def test_delivery_while_pending_billing_does_not_prevent_invoice(self):
+        from .services import confirm_delivery
+        from django.core.exceptions import ValidationError
+        from .models import Dispatch
+        o=self.new_order()
+        today=timezone.localdate()
+        record_production(dict(date=today,shift=1,product=self.product,quantity=10,notes=""),self.user)
+        o=self.advance(o,"PRODUCTION")
+        o=self.advance(o,"DISPATCH")
+        o=self.advance(o,"BILLING")
+        confirm_delivery(o.pk,today,self.user,o.version)
+        o.refresh_from_db()
+        with self.assertRaises(ValidationError):
+            transition(o.pk,"CANCELLED",self.user,o.version,"No procede")
+        save_invoice(o.pk,dict(number="FV-DEL-1",date=today,notes=""),self.user,o.version)
+        o=self.advance(o,"INVOICED")
+        self.assertEqual(Dispatch.objects.get(order=o).delivered_date,today)
+        self.assertEqual(o.status,"INVOICED")
+
+    def test_delivery_before_dispatch_is_rejected(self):
+        from .services import confirm_delivery
+        from django.core.exceptions import ValidationError
+        o=self.new_order()
+        with self.assertRaises(ValidationError):
+            confirm_delivery(o.pk,timezone.localdate(),self.user,o.version)
+
+    def test_only_three_reports_and_money_format(self):
+        from .reports import REPORTS
+        from .templatetags.erp_format import cop
+        self.assertEqual(set(REPORTS),{"invoice","plan","dispatch"})
+        self.assertEqual(cop(Decimal("1234567.89")),"$ 1.234.567,89")
+        self.assertEqual(cop(Decimal("1000")),"$ 1.000,00")
+        self.assertEqual(cop(None),"—")
+        self.assertEqual(self.client.get(reverse("reports"),{"report":"pareto"}).status_code,404)
+        o=self.invoiced()
+        self.assertContains(self.client.get(reverse("orders")),"$ 59.500,00")
+        response=self.client.get(reverse("reports"),{"report":"dispatch","export":"xlsx"})
+        sheet=load_workbook(BytesIO(response.content))["Detalle"]
+        self.assertEqual(sheet["D2"].value,"En tránsito / sin confirmación")
+        self.assertEqual(sheet["O2"].value,59500)
+        self.assertEqual(sheet["O2"].number_format,'"$" #,##0.00')
+
     def test_order_form_and_auth(self):
         url=reverse("order_new")
         data={"customer":self.customer.pk,"delivery_address":"Demo","delivery_city":self.city.pk,"seller":self.seller.pk,"includes_vat":"on","remittance_mode":"BRANDED","lines-TOTAL_FORMS":1,"lines-INITIAL_FORMS":0,"lines-MIN_NUM_FORMS":1,"lines-MAX_NUM_FORMS":100,"lines-0-product":self.product.pk,"lines-0-packages":1,"lines-0-quantity":10,"lines-0-unit_price":"5000"}

@@ -1,4 +1,4 @@
-{% for group in chart_groups %}
+{% load erp_format %}{% for group in chart_groups %}
  <section class="chart-section chart-section-{{ forloop.counter }}" aria-labelledby="chart-group-{{ forloop.counter }}">
   <div class="section-heading chart-section-heading">
    <div><p class="section-kicker">ANÁLISIS VISUAL</p><h2 id="chart-group-{{ forloop.counter }}">{{ group.title }}</h2></div>
@@ -15,7 +15,7 @@
         {% if chart.pie_segments %}
          <div class="chart-donut-layout">
           <div class="chart-donut" role="img" aria-label="{{ chart.title }}" style="background: {{ chart.donut_style }}">
-           <span>{{ chart.donut_total }}</span>
+           <span>{% if chart.currency %}{{ chart.donut_total|cop }}{% else %}{{ chart.donut_total|grouped }}{% endif %}</span>
           </div>
           <ul class="chart-donut-legend">
            {% for segment in chart.pie_segments %}
@@ -28,9 +28,9 @@
           {% if chart.kind == "line" and chart.fallback_datasets|length == 1 and chart.rows|length > 1 %}
            <div class="fallback-trend" role="img" aria-label="{{ chart.title }}">
             {% for row in dataset.rows %}
-             <div class="trend-point" title="{{ row.label }}: {% if chart.currency %}COP {% endif %}{{ row.value }}">
+             <div class="trend-point" title="{{ row.label }}: {% if chart.currency %}{{ row.value|cop }}{% else %}{{ row.value|grouped }}{% endif %}">
               <span class="trend-bar"><span style="height:{% widthratio row.value row.maximum 100 %}%"></span></span>
-              <strong>{% if chart.currency %}COP {% endif %}{{ row.value }}</strong><small>{{ row.label }}</small>
+              <strong>{% if chart.currency %}{{ row.value|cop }}{% else %}{{ row.value|grouped }}{% endif %}</strong><small>{{ row.label }}</small>
              </div>
             {% endfor %}
            </div>
@@ -38,7 +38,7 @@
            <div class="fallback-series">
             {% if chart.fallback_datasets|length > 1 %}<strong class="fallback-series-title">{{ dataset.label }}</strong>{% endif %}
             {% for row in dataset.rows %}
-             <div class="bar-row"><span class="bar-label">{{ row.label }}</span><div class="fallback-track"><span style="width:{% widthratio row.value row.maximum 100 %}%"></span></div><strong>{% if chart.currency %}COP {% endif %}{{ row.value }}</strong></div>
+             <div class="bar-row"><span class="bar-label">{{ row.label }}</span><div class="fallback-track"><span style="width:{% widthratio row.value row.maximum 100 %}%"></span></div><strong>{% if chart.currency %}{{ row.value|cop }}{% else %}{{ row.value|grouped }}{% endif %}</strong></div>
             {% endfor %}
            </div>
           {% endif %}
@@ -47,12 +47,12 @@
          <div class="fallback-series">
           {% for row in chart.rows %}
            {% if chart.kind == "line" and chart.rows|length > 1 %}
-            <div class="trend-point" title="{{ row.label }}: {% if chart.currency %}COP {% endif %}{{ row.value }}">
+            <div class="trend-point" title="{{ row.label }}: {% if chart.currency %}{{ row.value|cop }}{% else %}{{ row.value|grouped }}{% endif %}">
              <span class="trend-bar"><span style="height:{% widthratio row.value row.maximum 100 %}%"></span></span>
-             <strong>{% if chart.currency %}COP {% endif %}{{ row.value }}</strong><small>{{ row.label }}</small>
+             <strong>{% if chart.currency %}{{ row.value|cop }}{% else %}{{ row.value|grouped }}{% endif %}</strong><small>{{ row.label }}</small>
             </div>
            {% else %}
-            <div class="bar-row"><span class="bar-label">{{ row.label }}</span><div class="fallback-track"><span style="width:{% widthratio row.value row.maximum 100 %}%"></span></div><strong>{% if chart.currency %}COP {% endif %}{{ row.value }}</strong></div>
+            <div class="bar-row"><span class="bar-label">{{ row.label }}</span><div class="fallback-track"><span style="width:{% widthratio row.value row.maximum 100 %}%"></span></div><strong>{% if chart.currency %}{{ row.value|cop }}{% else %}{{ row.value|grouped }}{% endif %}</strong></div>
            {% endif %}
           {% endfor %}
          </div>

@@ -22,6 +22,8 @@ from .models import (
 )
 from .reports import Filter, filtered_orders
 from .services import stock_plan
+from .operations import alert_filters, service_times, pareto_rows as build_pareto_rows
+from .templatetags.erp_format import cop
 
 
 def chart(title, rows, currency=False, kind="bar", report=None, href="", axis="x"):
@@ -101,9 +103,7 @@ def _format_count(value):
 
 
 def _format_money(value):
-    value = Decimal(value or 0)
-    formatted = f"{value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
-    return f"COP {formatted}"
+    return cop(value or 0)
 
 
 def _subtotal_total(orders, filters):
@@ -125,8 +125,17 @@ def _delta(current, previous):
 
 
 def _filter_url(request, report, overrides=None):
+    report = {
+        "executive":"invoice","client":"invoice","seller":"invoice","city":"invoice","product":"invoice","pareto":"invoice","month":"invoice",
+        "stock":"plan","pending":"plan","clientstate":"dispatch","state":"dispatch","cancel":"dispatch","freight":"dispatch","incomplete":"dispatch","throughput":"dispatch"
+    }.get(report, report)
+    if report not in ("invoice","plan","dispatch"):
+        return ""
+    from .reports import REPORT_FILTERS
     params = request.GET.copy()
-    params.pop("export", None)
+    for key in list(params):
+        if key not in REPORT_FILTERS[report]:
+            params.pop(key)
     params["report"] = report
     for key, value in (overrides or {}).items():
         params[key] = value
@@ -304,7 +313,7 @@ def _analytics_context(request, operational, form):
                     },
                 ],
                 report="throughput",
-                href=_filter_url(request, "throughput"),
+
             ),
             chart("Producción por producto", production_products, axis="y"),
             chart(
@@ -371,7 +380,7 @@ def _analytics_context(request, operational, form):
                     [(f"Turno {shift}", quantity) for shift, quantity in shifts],
                     kind="doughnut",
                     report="shift",
-                    href=_filter_url(request, "shift"),
+
                 ),
             ]
         )
@@ -471,9 +480,16 @@ def _analytics_context(request, operational, form):
             {"label": "Pedidos con faltante de inventario", "value": _format_count(len(blocked_order_ids)), "help": "Estimación por producto; el sistema no asigna faltantes a pedidos."},
             {"label": "Pendientes de despacho", "value": _format_count(pending_dispatch), "help": "Pedidos actualmente en estado Para despachar."},
             {"label": "Pendientes de facturación", "value": _format_count(pending_billing.count()), "help": _format_money(_subtotal_total(pending_billing, filters))},
-            {"label": "Ciclo promedio / mediano", "value": f"{average_cycle or '—'} / {median_cycle or '—'} días", "help": "Desde creación del pedido hasta el registro de estado Facturado."},
+            {"label": "Ciclo promedio / mediano", "value": f"{average_cycle if average_cycle is not None else '—'} / {median_cycle if median_cycle is not None else '—'} días", "help": "Desde creación del pedido hasta el registro de estado Facturado."},
             {"label": "Alertas logísticas", "value": _format_count(logistical_orders.count()), "help": "Falta conductor, identificación, teléfono o placa."},
         ]
+        for key, label, condition in alert_filters():
+            cards.append({"label": label, "value": _format_count(order_qs.filter(condition).count()),
+                "help": "Según los pedidos y filtros seleccionados."})
+        by_customer, by_product = service_times(order_qs, filters.get("product"))
+        for title, rows in (("Tiempo promedio de atención por cliente", by_customer),
+                            ("Tiempo promedio de atención por artículo", by_product)):
+            tables.append({"title": title, "headers": ["Nombre","Pedidos despachados","Prom. pedido → despacho (días)","Entregas confirmadas","Prom. pedido → entrega (días)"], "rows": rows})
         primary_cards, supporting_cards = _dashboard_primary_cards(cards, operational=True)
         return {
             "cards": cards,
@@ -580,10 +596,10 @@ def _analytics_context(request, operational, form):
         .values_list("order__delivery_city__name", "value")[:10]
     )
     all_sales_by_customer = list(
-        sales_lines.values("order__customer_name")
+        sales_lines.values("order__customer_id","order__customer__name")
         .annotate(value=Sum("subtotal"))
-        .order_by("-value")
-        .values_list("order__customer_name", "value")
+        .order_by("-value","order__customer_id")
+        .values_list("order__customer__name", "value")
     )
     sales_by_customer = all_sales_by_customer[:10]
     products = list(
@@ -725,6 +741,15 @@ def _analytics_context(request, operational, form):
             ],
         }
     ]
+    ranked_products = sales_lines.values("product_id","product__name").annotate(value=Sum("subtotal")).order_by("-value","product_id").values_list("product__name","value")
+    for title, ranked in (("Pareto de clientes · top 10", all_sales_by_customer),
+                          ("Pareto de artículos · top 10", ranked_products)):
+        rows = build_pareto_rows(ranked)
+        tables.append({"title": title, "headers":["Nombre","Venta neta COP","Participación %","Acumulado %"],"rows":rows[:10],"href":_filter_url(request,"invoice")})
+        if "artículos" in title:
+            charts.append(chart_series("Pareto de artículos · participación acumulada (referencia 80%)",
+                [row[0] for row in rows[:10]],
+                [{"label":"Participación acumulada","values":[row[3] for row in rows[:10]]},{"label":"Referencia Pareto 80%","values":[80 for row in rows[:10]]}]))
     primary_cards, supporting_cards = _dashboard_primary_cards(cards, operational=False)
     return {
         "cards": cards,
@@ -753,7 +778,7 @@ def analytics(request, operational=False):
         "form": form,
         "filters": {},
     }
-    report_kind = "throughput" if operational else "executive"
+    report_kind = "dispatch" if operational else "invoice"
     report_url = _filter_url(request, report_kind)
     context["report_url"] = report_url
     context["export_url"] = f"{report_url}&export=xlsx"
