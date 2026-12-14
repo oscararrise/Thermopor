@@ -12,7 +12,21 @@ WSGI_APPLICATION="config.wsgi.application"
 ASGI_APPLICATION="config.asgi.application"
 DATABASES={"default":{"ENGINE":"django.db.backends.sqlite3","NAME":BASE_DIR/"db.sqlite3","OPTIONS":{"timeout":20}}}
 if os.environ.get("DB_ENGINE")=="postgresql":
-    DATABASES={"default":{"ENGINE":"django.db.backends.postgresql","NAME":os.environ["DB_NAME"],"USER":os.environ["DB_USER"],"PASSWORD":os.environ["DB_PASSWORD"],"HOST":os.environ.get("DB_HOST","localhost"),"PORT":os.environ.get("DB_PORT","5432")}}
+    database_url = os.environ.get("DATABASE_URL")
+    if database_url:
+        import dj_database_url
+        from django.core.exceptions import ImproperlyConfigured
+
+        DATABASES = {"default": dj_database_url.parse(database_url, conn_max_age=0)}
+        if DATABASES["default"]["ENGINE"] != "django.db.backends.postgresql":
+            raise ImproperlyConfigured("DATABASE_URL debe apuntar a PostgreSQL.")
+        # Managed PostgreSQL requires TLS; retain stronger explicit settings.
+        options = DATABASES["default"].setdefault("OPTIONS", {})
+        options.setdefault("sslmode", "require")
+        if options["sslmode"] not in ("require", "verify-ca", "verify-full"):
+            raise ImproperlyConfigured("DATABASE_URL debe exigir TLS.")
+    else:
+        DATABASES={"default":{"ENGINE":"django.db.backends.postgresql","NAME":os.environ["DB_NAME"],"USER":os.environ["DB_USER"],"PASSWORD":os.environ["DB_PASSWORD"],"HOST":os.environ.get("DB_HOST","localhost"),"PORT":os.environ.get("DB_PORT","5432")}}
 AUTH_USER_MODEL="erp.CustomUser"
 AUTH_PASSWORD_VALIDATORS=[{"NAME":"django.contrib.auth.password_validation."+n} for n in ("UserAttributeSimilarityValidator","MinimumLengthValidator","CommonPasswordValidator","NumericPasswordValidator")]
 LANGUAGE_CODE="es-co"
