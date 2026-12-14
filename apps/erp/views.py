@@ -46,7 +46,7 @@ def dashboard(request):
         ("Para despachar",counts.get("DISPATCH",0),"dispatch","Con inventario reservado",reverse("orders")+"?state=DISPATCH"),
         ("Para facturar",counts.get("BILLING",0),"billing","Despachados sin cierre",reverse("orders")+"?state=BILLING"),
     ]
-    alerts = [(label, orders.filter(condition).count(), reverse("orders")+"?alert="+key) for key, label, condition in alert_filters(today)]
+    alerts = [(label, orders.filter(condition).count(), reverse("orders")+"?alert="+key, key) for key, label, condition in alert_filters(today)]
     return render(request,"dashboard.html",{"cards":cards,"secondary_cards":cards[:1]+cards[4:],"priority":priority,"charts":charts,
         "alerts":alerts,"orders":orders.select_related("seller","dispatch").order_by("-created_at")[:6],"today":today,
         "shortages":sum(x["pending"]>0 for x in plan),"units_pending":sum(x["pending"] for x in plan)})

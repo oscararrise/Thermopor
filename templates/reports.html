@@ -1,24 +1,76 @@
 {% extends 'base.html' %}
+{% load static %}
 {% block content %}
-<div class="heading">
- <div><p class="eyebrow">ANALYTICS / REPORTES</p><h1>{{ title }}</h1></div>
- <a class="button secondary" href="{% url 'analytics' %}">Dashboard comercial</a>
-</div>
-<nav class="filters" aria-label="Reportes disponibles">{% for key,name in reports %}<a class="button {% if key != kind %}secondary{% endif %}" href="?report={{ key }}"{% if key == kind %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
-<form class="card fields analytics-filters" method="get">
- <input type="hidden" name="report" value="{{ kind }}">
- {{ form.as_p }}
- {{ form.non_field_errors }}
- <div><button name="consult" value="1">Consultar</button> <button class="secondary" name="export" value="xlsx">Exportar Excel</button></div>
-</form>
-<p class="muted">{{ count }} filas{% if count > 500 %}; la vista muestra las primeras 500 y Excel incluye el conjunto completo{% endif %}. {% if kind == "plan" %}Los saldos de inventario son actuales.{% elif kind == "invoice" %}El periodo se aplica a la fecha de factura; las ventas no representan recaudo.{% else %}El periodo se aplica a la creación del pedido. Atraso: días después de la fecha prevista de despacho, solo para despachos pendientes.{% endif %}</p>
-<div class="card table-wrap">
- <table>
-  <thead><tr>{% for header in headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
-  <tbody>
-   {% for row in rows %}<tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
-   {% empty %}<tr><td colspan="{{ headers|length|default:'1' }}">No hay datos para estos filtros.</td></tr>{% endfor %}
-  </tbody>
- </table>
+<div class="report-center">
+ <header class="heading report-heading">
+  <div><p class="eyebrow">CONTROL Y GESTIÓN</p><h1>{{ title }}</h1><p class="muted">{% if kind == "overview" %}Visión general de ventas, inventario y cumplimiento de pedidos.{% else %}{% for item in reports %}{% if item.key == kind %}{{ item.description }}{% endif %}{% endfor %}{% endif %}</p></div>
+ </header>
+ <nav class="report-tabs" aria-label="Reportes administrativos">
+  <a href="{{ overview_url }}" {% if kind == "overview" %}aria-current="page"{% endif %}>Dashboard general</a>
+  {% for item in reports %}<a href="{{ item.url }}" {% if kind == item.key %}aria-current="page"{% endif %}>{{ item.name }}</a>{% endfor %}
+ </nav>
+ <form class="card report-filter" method="get" aria-label="Filtros de reporte">
+  <input type="hidden" name="report" value="{{ kind }}">
+  <div class="report-filter-head"><h2>Filtros</h2><a href="?{% if kind != 'overview' %}report={{ kind }}{% endif %}">Limpiar filtros</a></div>
+  <div class="fields report-filter-fields">
+   {% for field in form %}<div class="report-field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+  </div>
+  {% if form.non_field_errors %}<div role="alert" class="notice error">{{ form.non_field_errors }}</div>{% endif %}
+  <div class="report-filter-actions">
+   <div class="muted">{% if valid %}{% if kind == 'plan' %}Saldo actual{% elif filters.start or filters.end %}Periodo: {{ filters.start|date:"d/m/Y"|default:"Inicio" }} – {{ filters.end|date:"d/m/Y"|default:"Hoy" }}{% else %}Todos los periodos{% endif %}{% endif %}</div>
+   <div><button name="consult" value="1">Aplicar filtros</button> <button class="secondary" name="export" value="xlsx">Descargar Excel</button></div>
+  </div>
+ </form>
+ {% if valid %}
+ {% if kind == 'overview' %}
+ <div class="report-scope muted">Ventas por fecha de factura · Pedidos por fecha de creación · Inventario actual, filtrado únicamente por producto.</div>
+ <section class="report-hub-grid" aria-label="Tres reportes personalizados">
+  {% for group in groups %}
+   <article class="card report-hub-card">
+    <div class="report-card-heading"><img class="report-category-icon" src="{% static 'vendor/'|add:group.icon %}" alt=""><span>{{ group.category }}</span></div>
+    <h2>{{ group.name }}</h2><p class="muted">{{ group.description }}</p>
+    <div class="report-mini-kpis">
+     {% for metric in group.metrics %}<div class="report-mini-kpi {% if metric.tone %}report-mini-{{ metric.tone }}{% endif %}"><span>{{ metric.label }}</span><strong>{{ metric.formatted }}</strong></div>{% endfor %}
+    </div>
+    <a class="button secondary report-open" href="{{ group.url }}">Ver reporte <span aria-hidden="true">→</span></a>
+   </article>
+  {% endfor %}
+ </section>
+ {% include 'components/charts.html' %}
+ {% else %}
+ <p class="report-scope muted">{{ note }}</p>
+ <section class="report-metrics" aria-label="Indicadores administrativos">
+  {% for metric in metrics %}
+  <article class="card report-metric {% if metric.tone %}report-metric-{{ metric.tone }}{% endif %}">
+   <span>{{ metric.label }}</span><strong>{{ metric.formatted }}</strong>{% if metric.note %}<small>{{ metric.note }}</small>{% endif %}
+  </article>
+  {% endfor %}
+ </section>
+ {% include 'components/charts.html' %}
+ <section class="report-section-grid" aria-label="Análisis administrativo">
+ {% for section in sections %}
+  <article class="card report-table-card">
+   <div class="report-table-heading"><h2>{{ section.title }}</h2>{% if section.note %}<p class="muted">{{ section.note }}</p>{% endif %}</div>
+   <div class="table-wrap">
+    <table><thead><tr>{% for header in section.headers %}<th>{{ header }}</th>{% endfor %}</tr></thead><tbody>
+    {% for row in section.rows %}<tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
+    {% empty %}<tr><td colspan="{{ section.headers|length }}">No hay registros para esta selección.</td></tr>{% endfor %}
+    </tbody></table>
+   </div>
+   {% if section.count > 10 %}<p class="report-table-note muted">10 de {{ section.count }} registros · Excel incluye todos.</p>{% endif %}
+  </article>
+ {% endfor %}
+ </section>
+ <details class="card report-detail">
+  <summary><span>Detalle de registros</span><small>{{ count }} registros{% if count > 500 %} · primeros 500 en pantalla{% endif %}</small></summary>
+  <div class="table-wrap"><table>
+   <thead><tr>{% for header in headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+   <tbody>{% for row in rows %}<tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
+    {% empty %}<tr><td colspan="{{ headers|length|default:'1' }}">No hay datos para estos filtros.</td></tr>{% endfor %}</tbody>
+  </table></div>
+ </details>
+ {% endif %}
+ {% endif %}
 </div>
 {% endblock %}
+{% block scripts %}<script src="{% static 'vendor/chart.umd.js' %}" defer></script><script src="{% static 'charts.js' %}" defer></script>{% endblock %}

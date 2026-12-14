@@ -346,7 +346,7 @@ class AnalyticsTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         workbook = load_workbook(BytesIO(response.content))
-        self.assertEqual(workbook.sheetnames, ["Resumen", "Detalle", "Filtros", "Totales"])
+        self.assertEqual(workbook.sheetnames, ["Resumen", "Detalle", "Filtros", "Totales", "Indicadores", "Ventas mensuales", "Clientes", "Productos", "Vendedores"])
         self.assertEqual(workbook["Resumen"]["A2"].value, "Generado")
         self.assertEqual(workbook["Detalle"]["A1"].value, "Pedido")
         self.assertEqual(workbook["Detalle"]["F2"].number_format, '"$" #,##0.00')

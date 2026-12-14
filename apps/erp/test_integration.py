@@ -68,7 +68,8 @@ class IntegrationTests(TestCase):
         for report in ("invoice","plan","dispatch"):
             response=self.client.get(reverse("reports"),{"report":report,"export":"xlsx"})
             self.assertEqual(response.status_code,200,report)
-            self.assertEqual(load_workbook(BytesIO(response.content)).sheetnames,["Resumen","Detalle","Filtros","Totales"])
+            expected={"invoice":["Ventas mensuales","Clientes","Productos","Vendedores"],"plan":["Prioridades","Sin demanda actual"],"dispatch":["Estados","Excepciones","Servicio por cliente","Servicio por producto"]}[report]
+            self.assertEqual(load_workbook(BytesIO(response.content)).sheetnames,["Resumen","Detalle","Filtros","Totales","Indicadores"]+expected)
     def test_delivery_is_independent_of_invoice_and_inventory(self):
         from datetime import timedelta
         from django.core.exceptions import ValidationError

@@ -14,7 +14,8 @@ from openpyxl.utils import get_column_letter
 from . import models as m
 from . import services as s
 from .operations import delivery_state
-from .templatetags.erp_format import report_value
+from .templatetags.erp_format import report_value, grouped, cop
+from . import report_analysis as analysis
 
 
 class Filter(forms.Form):
@@ -78,10 +79,16 @@ def filtered_orders(queryset,d,date_field="created_at__date"):
     return queryset
 
 REPORTS={
-    "invoice":"Ventas y facturación",
-    "plan":"Inventario y plan de producción",
-    "dispatch":"Seguimiento de pedidos y entregas",
+    "invoice":"Gestión comercial y clientes",
+    "plan":"Inventario y planeación de producción",
+    "dispatch":"Cumplimiento de pedidos y entregas",
 }
+REPORT_CATALOG={
+    "invoice":{"description":"Ventas netas, facturación, concentración de clientes y productos, desempeño por vendedor.","category":"Comercial","icon":"chart-no-axes-combined.svg"},
+    "plan":{"description":"Existencias disponibles, reservas y faltantes por fabricar para priorizar producción.","category":"Inventario","icon":"package.svg"},
+    "dispatch":{"description":"Estado de pedidos, puntualidad de despacho, atrasos y tiempos reales de atención.","category":"Logística","icon":"truck.svg"},
+}
+OVERVIEW_FILTERS={"start","end","quick","customer","seller","product","city"}
 REPORT_FILTERS={
     "invoice": {"start","end","quick","customer","seller","product","city","mode","vat"},
     "plan": {"product"},
@@ -109,7 +116,7 @@ def data(kind,d):
             rows=[r for r in rows if r["product"]==d["product"]]
         return ["Producto","Físico","Reservado","Disponible","Demanda","Pendiente"], [[r["product"].name,r["physical"],r["reserved"],r["available"],r["required"],r["pending"]] for r in rows]
     if kind == "invoice":
-        qs=filtered_orders(m.Order.objects.filter(status="INVOICED"),d,"invoice__date")
+        qs=filtered_orders(m.Order.objects.filter(status="INVOICED",invoice__isnull=False),d,"invoice__date")
         if d.get("product"):
             lines=m.OrderItem.objects.filter(order__in=qs,product=d["product"])
             return ["Pedido","Factura","Fecha de factura","Cliente","Vendedor","Producto","Unidades","Subtotal línea COP","IVA línea COP","Total línea COP"],list(
@@ -140,7 +147,60 @@ def format_sheet(ws):
         ws.column_dimensions[get_column_letter(c.column)].width=max(15,min(36,len(str(c.value))+4))
     ws.row_dimensions[1].height=30
 
-def workbook(headers,rows,filters,report="Reporte"):
+def write_rows(ws,headers,rows):
+    ws.append(headers)
+    for row in rows:
+        ws.append(list(row))
+        for cell,header in zip(ws[ws.max_row],headers):
+            if isinstance(cell.value,str):
+                cell.data_type="s"
+            elif isinstance(cell.value,(int,Decimal)) and not isinstance(cell.value,bool):
+                if "COP" in header:
+                    cell.number_format='"$" #,##0.00'
+                elif header not in ("Pedido","Factura","NIT","Guía"):
+                    cell.number_format='#,##0.00' if isinstance(cell.value,Decimal) else '#,##0'
+            elif hasattr(cell.value,"strftime"):
+                cell.number_format="dd/mm/yyyy"
+    format_sheet(ws)
+
+def write_metrics(ws,metrics,include_area=False):
+    headers=["Indicador","Valor","Unidad","Definición"]
+    if include_area:
+        headers.insert(0,"Área")
+    rows=[]
+    for item in metrics:
+        row=[item["label"],item["value"],item["unit"],item["note"]]
+        if include_area:
+            row.insert(0,item["area"])
+        rows.append(row)
+    write_rows(ws,headers,rows)
+    value_column=3 if include_area else 2
+    for index,item in enumerate(metrics,2):
+        ws.cell(index,value_column).number_format='"$" #,##0.00' if item["unit"]=="COP" else ('0.0"%"' if item["unit"]=="%" else '#,##0.00' if item["unit"]=="días" else '#,##0')
+    ws.column_dimensions[get_column_letter(value_column-1)].width=38
+    ws.column_dimensions[get_column_letter(value_column+2)].width=70
+
+def overview_workbook(groups,filters):
+    wb=Workbook()
+    summary=wb.active;summary.title="Resumen administrativo"
+    metrics=[dict(metric,area=group["category"]) for group in groups for metric in group["analysis"]["metrics"]]
+    write_metrics(summary,metrics,include_area=True)
+    for group in groups:
+        ws=wb.create_sheet(group["category"])
+        write_metrics(ws,group["analysis"]["metrics"])
+        ws.append([])
+        ws.append([group["analysis"]["note"]])
+    for group in groups:
+        # Keep the overview workbook useful beyond the headline KPIs.
+        wanted={"invoice":"Ventas mensuales","plan":"Prioridades","dispatch":"Estados"}[group["key"]]
+        table=next(table for table in group["analysis"]["sections"] if table["sheet"]==wanted)
+        ws=wb.create_sheet(wanted)
+        write_rows(ws,table["headers"],table["rows"])
+    metadata=wb.create_sheet("Filtros")
+    write_rows(metadata,["Filtro","Valor"],[["Generado",timezone.localtime().strftime("%Y-%m-%d %H:%M %Z")]]+[[FILTER_LABELS.get(k,k),str(v)] for k,v in filters.items() if v]+[["Inventario","Saldo actual; solo se aplica el filtro de producto."]])
+    out=BytesIO();wb.save(out);return out.getvalue()
+
+def workbook(headers,rows,filters,report="Reporte",report_analysis=None):
     wb=Workbook()
     summary=wb.active
     summary.title="Resumen"
@@ -169,20 +229,7 @@ def workbook(headers,rows,filters,report="Reporte"):
             summary.cell(summary.max_row,2).number_format='"$" #,##0.00' if "COP" in str(header) else '#,##0'
     summary.freeze_panes="A7"
     ws=wb.create_sheet("Detalle")
-    ws.append(headers)
-    for values in rows:
-        ws.append(list(values))
-        for c in ws[ws.max_row]:
-            if isinstance(c.value,str):
-                c.data_type="s"
-    for index,header in enumerate(headers,1):
-        for row in ws.iter_rows(min_row=2,min_col=index,max_col=index):
-            cell=row[0]
-            if isinstance(cell.value,(int,Decimal)) and "COP" in str(header):
-                cell.number_format='"$" #,##0.00'
-            elif isinstance(cell.value,(int,Decimal)) and header not in ("Pedido","Factura","NIT","Guía"):
-                cell.number_format='#,##0.00' if isinstance(cell.value,Decimal) else '#,##0'
-    format_sheet(ws)
+    write_rows(ws,headers,rows)
     metadata=wb.create_sheet("Filtros")
     metadata.append(["Filtro","Valor"])
     for k,v in filters.items():
@@ -198,24 +245,98 @@ def workbook(headers,rows,filters,report="Reporte"):
             totals.append([header,sum(values,0)])
             totals.cell(totals.max_row,2).number_format='"$" #,##0.00' if "COP" in header else '#,##0'
     format_sheet(totals)
+    if report_analysis:
+        metrics=wb.create_sheet("Indicadores")
+        write_metrics(metrics,report_analysis["metrics"])
+        metrics.append([])
+        metrics.append([report_analysis["note"]])
+        for table in report_analysis["sections"]:
+            ws=wb.create_sheet(table["sheet"])
+            write_rows(ws,table["headers"],table["rows"])
     out=BytesIO()
     wb.save(out)
     return out.getvalue()
 
+def report_context(kind,filters,rows):
+    if kind=="invoice":
+        return analysis.commercial(filters)
+    if kind=="plan":
+        return analysis.inventory(rows)
+    return analysis.logistics(filters,rows)
+
+def chart_groups(specs):
+    # Reuse the existing chart renderer without importing analytics at module load.
+    from .analytics import chart
+    return [{"title":"Análisis visual","charts":[chart(**spec) for spec in specs]}] if specs else []
+
+def display_metric(item):
+    value=item["value"]
+    if item["unit"]=="COP":
+        formatted=cop(value)
+    elif value is None:
+        formatted="—"
+    else:
+        formatted=str(grouped(value))+((" %" if item["unit"]=="%" else " días") if item["unit"] in ("%","días") else "")
+    return dict(item,formatted=formatted)
+
+def display_rows(headers,rows):
+    return [[report_value(value,header) for value,header in zip(row,headers)] for row in rows]
+
+def export_response(content,kind):
+    response=HttpResponse(content,content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response["Content-Disposition"]=f'attachment; filename="thermopor-{kind}.xlsx"'
+    return response
+
 @login_required
 def reports(request):
-    kind=request.GET.get("report","plan")
-    if kind not in REPORTS:
+    kind=request.GET.get("report","overview")
+    if kind!="overview" and kind not in REPORTS:
         raise Http404("Reporte no disponible")
+    allowed=OVERVIEW_FILTERS if kind=="overview" else REPORT_FILTERS[kind]
     form=Filter(request.GET)
     for field in list(form.fields):
-        if field not in REPORT_FILTERS[kind]:
+        if field not in allowed:
             del form.fields[field]
-    headers,rows=[],[]
-    if form.is_valid():
-        headers,rows=data(kind,form.cleaned_data)
+    catalog=[]
+    from django.http import QueryDict
+    for key,name in REPORTS.items():
+        params=QueryDict(mutable=True)
+        for field in REPORT_FILTERS[key]:
+            if request.GET.get(field):
+                params[field]=request.GET[field]
+        params["report"]=key
+        catalog.append({"key":key,"name":name,**REPORT_CATALOG[key],"url":"?"+params.urlencode()})
+    general_params=QueryDict(mutable=True)
+    for key in OVERVIEW_FILTERS:
+        if request.GET.get(key):
+            general_params[key]=request.GET[key]
+    context={"form":form,"kind":kind,"reports":catalog,"title":REPORTS.get(kind,"Centro de reportes administrativos"),"overview_url":"?"+general_params.urlencode(),"valid":False}
+    if not form.is_valid():
+        return render(request,"reports.html",context)
+    filters=form.cleaned_data
+    context.update(valid=True,filters=filters)
+    if kind=="overview":
+        groups=[]
+        for card in catalog:
+            key=card["key"]
+            scoped={field:value for field,value in filters.items() if field in REPORT_FILTERS[key]}
+            # Only stock is needed for inventory. Sales aggregate directly without materializing invoice details.
+            rows=data(key,scoped)[1] if key!="invoice" else []
+            result=report_context(key,scoped,rows)
+            indices={"invoice":(0,2,3,4),"plan":(1,2,4,5),"dispatch":(1,2,3,5)}[key]
+            groups.append({**card,"analysis":result,
+                "metrics":[display_metric(result["metrics"][index]) for index in indices]})
         if request.GET.get("export")=="xlsx":
-            response=HttpResponse(workbook(headers,rows,form.cleaned_data,REPORTS[kind]),content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            response["Content-Disposition"]=f'attachment; filename="thermopor-{kind}.xlsx"'
-            return response
-    return render(request,"reports.html",{"form":form,"kind":kind,"reports":REPORTS.items(),"title":REPORTS[kind],"headers":headers,"rows":[[report_value(value,header) for value,header in zip(row,headers)] for row in rows[:500]],"count":len(rows)})
+            return export_response(overview_workbook(groups,filters),"dashboard-administrativo")
+        context["groups"]=groups
+        context["chart_groups"]=chart_groups([group["analysis"]["charts"][0] for group in groups])
+        for chart in context["chart_groups"][0]["charts"]:
+            chart["layout"]="compact"
+    else:
+        headers,rows=data(kind,filters)
+        result=report_context(kind,filters,rows)
+        if request.GET.get("export")=="xlsx":
+            return export_response(workbook(headers,rows,filters,REPORTS[kind],result),kind)
+        sections=[dict(table,rows=display_rows(table["headers"],table["rows"][:10]),count=len(table["rows"])) for table in result["sections"]]
+        context.update(headers=headers,rows=display_rows(headers,rows[:500]),count=len(rows),metrics=[display_metric(item) for item in result["metrics"]],sections=sections,note=result["note"],chart_groups=chart_groups(result["charts"]))
+    return render(request,"reports.html",context)

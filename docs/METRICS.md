@@ -55,3 +55,11 @@
 - Atención: promedio de días calendario entre creación y despacho efectivo, y entre creación y entrega confirmada. Cada pedido se cuenta una vez por cliente o por artículo; se excluyen fechas inconsistentes y se informa el número de observaciones.
 - Pareto de clientes/artículos: ventas netas facturadas, top 10 con porcentajes sobre el total filtrado, no sobre el top 10.
 - Los importes se muestran como $ 1.234,56 (COP). Los valores de Excel siguen siendo numéricos.
+
+## Centro de reportes administrativos
+
+- La página Reportes abre un dashboard general, con filtro de periodo, cliente, vendedor, producto y ciudad. Se muestran tres áreas y sus indicadores; el Excel general incluye indicadores por área, evolución mensual, prioridades de fabricación, estados y los filtros efectivos.
+- **Gestión comercial y clientes:** facturas únicas por fecha de factura, venta neta, IVA, total, ticket medio neto, clientes facturados y concentración del primer cliente. Los rankings de clientes y productos incluyen participación individual y acumulada (Pareto), con vendedores y resumen mensual. Al filtrar por producto, se usa el valor de sus líneas y se cuenta cada factura una vez. No se calcula recaudo ni utilidad.
+- **Inventario y planeación de producción:** stock actual de Principal, reservas, disponibilidad, demanda de pedidos en Para producción, faltante por artículo y cobertura de demanda. La cobertura se obtiene sumando el mínimo entre disponibilidad y demanda de cada artículo; el exceso de un artículo no cubre otro. Solo aplica el filtro de producto y no se valora el inventario a precios de venta.
+- **Cumplimiento de pedidos y entregas:** pedidos por fecha de creación, pendientes de despacho, atrasos actuales, entregas confirmadas, despachos sin fecha o sin guía y tiempos de atención. La puntualidad es el porcentaje de despachos efectivos con fecha prevista válida que salieron a más tardar en esa fecha. No mide puntualidad de entrega porque no existe una fecha prometida. Los promedios se calculan sobre fechas válidas y muestran el número de observaciones.
+- Cada informe presenta indicadores, gráficos y agrupaciones; el Excel agrega hojas numéricas con los indicadores y el detalle completo de las agrupaciones. Los filtros y cálculos no modifican existencias, pedidos ni facturas.
