@@ -30,10 +30,12 @@ class WorkspaceTest(TestCase):
     def test_master_navigation(self):
         html = self.client.get(reverse("master", args=["clientes"])).content.decode()
         sidebar = html.split('<aside id="app-sidebar"', 1)[1].split("</aside>", 1)[0]
+        header = html.split('<header class="workspace-header">', 1)[1].split("</header>", 1)[0]
         for kind in ("clientes", "productos", "vendedores", "ciudades", "direcciones"):
             href = 'href="{}"'.format(reverse("master", args=[kind]))
-            self.assertIn(href, sidebar)
-            self.assertEqual(html.count(href), 1)
+            self.assertEqual(sidebar.count(href), 1)
+            if kind in ("vendedores", "ciudades", "direcciones"):
+                self.assertEqual(header.count(href), 1)
 
     def test_seller_create_edit_and_assign(self):
         url = reverse("master", args=["vendedores"])
