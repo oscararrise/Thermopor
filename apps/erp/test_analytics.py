@@ -25,7 +25,7 @@ from .models import (
 
 class AnalyticsTests(TestCase):
     def setUp(self):
-        self.user = CustomUser.objects.create_user(username="analytics-user", password="test-pass")
+        self.user = CustomUser.objects.create_user(is_superuser=True, username="analytics-user", password="test-pass")
         self.city = City.objects.create(name="Cali", department="Valle")
         self.seller = Seller.objects.create(name="Vendedor")
         self.customer = Customer.objects.create(

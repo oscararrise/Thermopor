@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% load erp_format %}{% block content %}
+<div class="heading"><div><p class="eyebrow">{{ request.agent.name }} · {% now "F Y" %}</p><h1>Mis pedidos del mes</h1><p>{{ month_count }} pedidos asignados este mes</p></div><a class="button" href="{% url 'order_new' %}">Nuevo pedido</a></div>
+<div class="management-grid">{% for code,label,n in cards %}<section class="card"><span class="pill" data-state="{{ code }}">{{ label }}</span><h2>{{ n }}</h2></section>{% endfor %}</div>
+<div class="heading"><h2>Pedidos recientes</h2><a href="{% url 'orders' %}">Ver todos mis pedidos</a></div>
+{% for item in recent %}<a class="card seller-item" href="{% url 'order' item.pk %}"><strong>#{{ item.number }} · {{ item.customer_name }}</strong><span>{{ item.created_at|date:"d/m/Y" }}</span><span class="pill" data-state="{{ item.status }}">{{ item.get_status_display }}</span></a>{% empty %}<p>Sin pedidos asignados.</p>{% endfor %}{% endblock %}

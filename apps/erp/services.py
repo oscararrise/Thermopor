@@ -1,4 +1,6 @@
 from collections import Counter
+from django.core.exceptions import PermissionDenied
+from .access import require, assigned_seller, SELLER
 from .catalog import product_key
 import json
 from django.core.serializers.json import DjangoJSONEncoder
@@ -8,7 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
-from .models import (AuditLog, Dispatch, InventoryBalance, InventoryMovement,
+from .models import (AuditLog, Customer, Dispatch, InventoryBalance, InventoryMovement,
     InventoryReservation, InvoiceReference, Order, OrderItem, OrderStatusHistory,
     Product, ProductionRecord, Sequence, Warehouse)
 
@@ -43,6 +45,7 @@ def movement(balance, quantity, kind, user, reference, reason=""):
 
 @transaction.atomic
 def record_production(data, user):
+    require(user, "production")
     product = data["product"]
     if data["quantity"] < 1:
         raise ValidationError("El registro inicial debe tener al menos una unidad.")
@@ -58,6 +61,7 @@ def record_production(data, user):
 
 @transaction.atomic
 def correct_production(record_id, quantity, expected_quantity, reason, user, expected_stock=None):
+    require(user, "production_correct")
     from uuid import uuid4
 
     record = ProductionRecord.objects.select_for_update().get(pk=record_id)
@@ -94,6 +98,7 @@ def correct_production(record_id, quantity, expected_quantity, reason, user, exp
 
 @transaction.atomic
 def adjust_stock(product, quantity, kind, reason, user, request_key):
+    require(user, "adjust")
     if kind not in ("INITIAL","ADJUSTMENT","RETURN") or not reason.strip():
         raise ValidationError("Tipo o motivo inválido.")
     if kind in ("INITIAL","RETURN") and quantity <= 0:
@@ -112,8 +117,10 @@ def adjust_stock(product, quantity, kind, reason, user, request_key):
     audit(user,"inventory.adjust",obj)
     return obj
 
-def suggest_price(customer, product, exclude_order=None):
+def suggest_price(customer, product, exclude_order=None, seller=None):
     qs=OrderItem.objects.filter(order__customer=customer,product=product).exclude(order__status="CANCELLED")
+    if seller:
+        qs = qs.filter(order__seller=seller)
     if exclude_order:
         qs=qs.exclude(order_id=exclude_order)
     price=qs.order_by("-order__created_at","-pk").values_list("unit_price",flat=True).first()
@@ -121,6 +128,15 @@ def suggest_price(customer, product, exclude_order=None):
 
 @transaction.atomic
 def save_order(data, rows, user, order_id=None, expected_version=None, request_key=None):
+    role = require(user, "order" if order_id else "order_new")
+    agent = None
+    if role == SELLER:
+        agent = assigned_seller(user)
+        if order_id or data["seller"].pk != agent.pk:
+            raise PermissionDenied
+        if not Customer.objects.select_for_update().filter(
+                pk=data["customer"].pk, seller=agent, active=True).exists():
+            raise PermissionDenied
     before=None
     if not rows:
         raise ValidationError("Agregue al menos un producto.")
@@ -133,6 +149,8 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
         if request_key:
             previous=Order.objects.filter(creation_key=request_key).first()
             if previous:
+                if agent and previous.seller_id != agent.pk:
+                    raise PermissionDenied
                 if previous.created_by_id!=user.pk:
                     raise ValidationError("Identificador de solicitud inválido.")
                 return previous
@@ -173,6 +191,10 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
         if not p.active and not prior:
             raise ValidationError("Producto inactivo.")
         price=row["unit_price"]
+        if agent:
+            p = Product.objects.get(pk=p.pk, active=True)
+            if price != suggest_price(customer, p, seller=agent):
+                raise ValidationError("El precio cambió. Vuelve a seleccionar el producto.")
         rate=prior.vat_rate if prior else p.vat_rate
         subtotal=money(price*row["quantity"])
         vat=money(subtotal*rate/100) if order.includes_vat else Decimal(0)
@@ -235,6 +257,11 @@ def undo_dispatch(order, user, reason, reserve):
 @transaction.atomic
 def transition(order_id,target,user,expected_version,reason=""):
     order=Order.objects.select_for_update().get(pk=order_id)
+    require(user, "change_state")
+    if target == "CANCELLED":
+        require(user, "cancel")
+    if target == "INVOICED" or order.status == "INVOICED":
+        require(user, "invoice")
     previous=order.status
     if expected_version!=order.version:
         raise ValidationError("El pedido cambió. Recargue.")
@@ -293,6 +320,7 @@ def transition(order_id,target,user,expected_version,reason=""):
 
 @transaction.atomic
 def save_dispatch(order_id,data,user,expected_version=None):
+    require(user, "dispatch")
     order=Order.objects.select_for_update().get(pk=order_id)
     if order.status not in ("DISPATCH","BILLING","INVOICED"):
         raise ValidationError("Transporte bloqueado.")
@@ -327,6 +355,7 @@ def save_dispatch(order_id,data,user,expected_version=None):
 
 @transaction.atomic
 def confirm_delivery(order_id, delivered_date, user, expected_version):
+    require(user, "delivery")
     order = Order.objects.select_for_update().get(pk=order_id)
     if order.version != expected_version:
         raise ValidationError("El pedido cambió. Recargue.")
@@ -348,6 +377,7 @@ def confirm_delivery(order_id, delivered_date, user, expected_version):
 
 @transaction.atomic
 def save_invoice(order_id,data,user,expected_version=None):
+    require(user, "invoice")
     order=Order.objects.select_for_update().get(pk=order_id)
     if order.status!="BILLING":
         raise ValidationError("Facturación bloqueada.")

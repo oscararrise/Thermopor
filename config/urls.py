@@ -1,7 +1,8 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth
 from django.urls import path
-from apps.erp import views as v
+from apps.erp import views as v, accounts
+from apps.erp.management_reports import management_reports
 from apps.erp.reports import reports
 from apps.erp.production_views import production_batch
 from apps.erp.production_report import production_report, production_correct
@@ -11,7 +12,7 @@ urlpatterns=[
     path("admin/",admin.site.urls),
     path("login/",auth.LoginView.as_view(),name="login"),
     path("logout/",auth.LogoutView.as_view(),name="logout"),
-    path("password/",auth.PasswordChangeView.as_view(),name="password_change"),
+    path("password/",accounts.PasswordChange.as_view(),name="password_change"),
     path("password/done/",auth.PasswordChangeDoneView.as_view(),name="password_change_done"),
     path("",v.dashboard,name="dashboard"),
     path("maestros/<str:kind>/",v.master,name="master"),
@@ -33,6 +34,11 @@ urlpatterns=[
     path("plan/",v.plan,name="plan"),
     path("inventario/",v.inventory,name="inventory"),
     path("inventario/ajuste/",v.adjust,name="adjust"),
+    path("usuarios/", accounts.accounts, name="accounts"),
+    path("usuarios/nuevo/", accounts.account_edit, name="account_new"),
+    path("usuarios/<int:pk>/", accounts.account_edit, name="account_edit"),
+    path("perfiles/", accounts.profiles, name="profiles"),
+    path("reportes/gestion/", management_reports, name="management_reports"),
     path("reportes/",reports,name="reports"),
     path("cartera/",reconcile,name="reconcile"),
     path("analytics/comercial/",analytics,name="analytics"),

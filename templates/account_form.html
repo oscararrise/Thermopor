@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block content %}
+<div class="heading"><h1>{% if editing %}Editar cuenta{% else %}Nuevo usuario{% endif %}</h1><a href="{% url 'accounts' %}">Volver a usuarios</a></div>
+<form method="post" class="card">{% csrf_token %}<div class="fields">{{ form.as_p }}</div><p>Al asignar una contraseña temporal se exigirá cambiarla en el próximo ingreso.</p><button>Guardar cuenta</button></form>
+{% if history %}<section class="card"><h2>Historial de accesos y permisos</h2>{% for h in history %}<p>{{ h.created_at|date:"d/m/Y H:i" }} · {{ h.user }} · {% if h.details.after %}{{ h.details.before.profile|default:"Alta" }} → {{ h.details.after.profile }} · {{ h.details.after.active|yesno:"Activo,Inactivo" }}{% if h.details.password_reset %} · Contraseña temporal asignada{% endif %}{% else %}Cambio de contraseña{% endif %}</p>{% endfor %}</section>{% endif %}{% endblock %}

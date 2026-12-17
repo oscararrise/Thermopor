@@ -5,7 +5,7 @@ from .models import City, Customer, Seller, CustomUser
 
 class WorkspaceTest(TestCase):
     def setUp(self):
-        self.user = CustomUser.objects.create_user(username="workspace")
+        self.user = CustomUser.objects.create_user(is_superuser=True, username="workspace")
         self.client.force_login(self.user)
         city = City.objects.create(name="Cali", department="Valle del Cauca")
         seller = Seller.objects.create(name="Equipo demo")

@@ -10,7 +10,7 @@ from .models import City, Customer, CustomUser, DeliveryAddress, Product, Seller
 
 class MasterExportTests(TestCase):
     def setUp(self):
-        user = CustomUser.objects.create_user(username="export-test")
+        user = CustomUser.objects.create_user(is_superuser=True, username="export-test")
         self.client.force_login(user)
         city = City.objects.create(name="Cali", department="Valle")
         seller = Seller.objects.create(name="=1+1", user=user)

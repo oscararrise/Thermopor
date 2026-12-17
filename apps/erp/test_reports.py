@@ -13,7 +13,7 @@ from .reports import REPORTS, data, report_context
 
 class AdministrativeReportsTests(TestCase):
     def setUp(self):
-        self.user=m.CustomUser.objects.create_user(username="manager")
+        self.user=m.CustomUser.objects.create_user(is_superuser=True, username="manager")
         self.client.force_login(self.user,backend="django.contrib.auth.backends.ModelBackend")
         self.city=m.City.objects.create(name="Cali",department="Valle")
         self.seller=m.Seller.objects.create(name="Vendedor")

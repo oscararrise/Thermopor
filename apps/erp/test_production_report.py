@@ -12,7 +12,7 @@ from .services import correct_production, record_production
 
 class ProductionReportTest(TestCase):
     def setUp(self):
-        self.user = CustomUser.objects.create_user(username="turno")
+        self.user = CustomUser.objects.create_user(is_superuser=True, username="turno")
         self.client.force_login(self.user, backend="django.contrib.auth.backends.ModelBackend")
         self.product = Product.objects.create(name="Nevera 5 LTS", list_price=100)
         self.entry = self.produce(date(2024, 3, 2), 1, 100)

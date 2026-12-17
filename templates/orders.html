@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load erp_format %}
 {% block content %}
-<div class="heading"><h1>Pedidos</h1><a class="button" href="{% url 'order_new' %}">+ Nuevo pedido</a></div>
+<div class="heading"><h1>{% if request.agent %}Mis pedidos{% else %}Pedidos{% endif %}</h1><a class="button" href="{% url 'order_new' %}">+ Nuevo pedido</a></div>
 <form class="filters">
  <input name="q" value="{{ q }}" placeholder="Cliente, NIT, pedido o guía">
  <select name="state"><option value="">Todos los estados comerciales</option>{% for value,label in states %}<option value="{{ value }}" {% if value == state %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>

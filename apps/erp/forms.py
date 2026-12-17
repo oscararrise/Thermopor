@@ -82,6 +82,13 @@ class OrderForm(forms.ModelForm):
             self.fields[field].error_messages["invalid_choice"] = message
         self.fields["notes"].widget=forms.Textarea(attrs={"rows":2})
 LineForm=forms.modelform_factory(OrderItem, fields=("product","quantity","unit_price"), field_classes={"product": ProductChoice})
+class SellerLineForm(LineForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["product"].queryset = Product.objects.filter(active=True)
+        self.fields["unit_price"].widget.attrs["readonly"] = True
+
+
 Lines=formset_factory(LineForm,extra=1,min_num=1,validate_min=True,max_num=100,validate_max=True,can_delete=True)
 class ProductionForm(forms.ModelForm):
     quantity = forms.IntegerField(min_value=1, max_value=2147483647, label="Cantidad buena")

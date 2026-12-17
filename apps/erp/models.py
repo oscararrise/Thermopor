@@ -9,6 +9,12 @@ from django.contrib.auth.models import AbstractUser
 class CustomUser(AbstractUser):
     pass
 
+class AccountControl(models.Model):
+    user = models.OneToOneField("erp.CustomUser", on_delete=models.CASCADE, related_name="access_control")
+    must_change = models.BooleanField(default=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+
 class City(models.Model):
     name = models.CharField(max_length=100)
     department = models.CharField(max_length=100)

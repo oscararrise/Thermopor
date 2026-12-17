@@ -4,7 +4,7 @@
 <div class="heading">
   <div><p class="eyebrow">INVENTARIO / PRODUCCIÓN</p><h1>Reporte de producción</h1>
   <p>Consulta las unidades buenas registradas y corrige el conteo de cada turno.</p></div>
-  <a class="button" href="{% url 'production' %}">Registrar producción</a>
+  {% if request.rights.production %}<a class="button" href="{% url 'production' %}">Registrar producción</a>{% endif %}
 </div>
 <form class="card" method="get">
   {{ form.non_field_errors }}
@@ -30,11 +30,11 @@
 </section>
 <section class="card" id="detalle">
   <h2>Detalle por producto y turno</h2>
-  <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Turno</th><th>Producto</th><th>Unidades</th><th>Registrado por</th><th>Acción</th></tr></thead>
+  <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Turno</th><th>Producto</th><th>Unidades</th><th>Registrado por</th>{% if request.rights.production_correct %}<th>Acción</th>{% endif %}</tr></thead>
     <tbody>{% for item in page %}
       <tr><td>{{ item.date|date:"d/m/Y" }}</td><td>{{ item.shift }}</td><td>{{ item.product }}</td>
       <td>{{ item.quantity|grouped }}</td><td>{{ item.user }}</td>
-      <td><a class="edit-action" href="{% url 'production_correct' item.pk %}{% querystring %}">Corregir</a></td></tr>
+      {% if request.rights.production_correct %}<td><a class="edit-action" href="{% url 'production_correct' item.pk %}{% querystring %}">Corregir</a></td>{% endif %}</tr>
     {% endfor %}</tbody>
   </table></div>
   {% if page.has_other_pages %}<nav class="filters" aria-label="Páginas del detalle">

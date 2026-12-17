@@ -43,7 +43,7 @@ LOGOUT_REDIRECT_URL="login"
 DATA_UPLOAD_MAX_MEMORY_SIZE=6*1024*1024
 
 INSTALLED_APPS += ["axes"]
-MIDDLEWARE += ["axes.middleware.AxesMiddleware"]
+MIDDLEWARE += ["axes.middleware.AxesMiddleware", "apps.erp.access.BusinessAccess"]
 AUTHENTICATION_BACKENDS = ["axes.backends.AxesStandaloneBackend","django.contrib.auth.backends.ModelBackend"]
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = 1

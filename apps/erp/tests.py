@@ -6,7 +6,7 @@ from .models import CustomUser,City,Customer,Seller,Product,InventoryBalance,Inv
 from .services import save_order,transition,record_production,stock_plan,save_invoice,suggest_price
 class OperationsTest(TestCase):
     def setUp(self):
-        self.user=CustomUser.objects.create_user(username="operator",password="test-secret")
+        self.user=CustomUser.objects.create_user(is_superuser=True, username="operator",password="test-secret")
         self.city=City.objects.create(name="Cali",department="Valle")
         self.seller=Seller.objects.create(name="Vendedor")
         self.customer=Customer.objects.create(name="Demo",identification="00001",address="Demo",city=self.city,seller=self.seller,created_by=self.user)

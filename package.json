@@ -2,6 +2,7 @@
   "name": "thermopor-frontend",
   "private": true,
   "scripts": {
+    "postbuild": "node frontend/verify.mjs",
     "build": "node frontend/build.mjs && tailwindcss -i frontend/input.css -o static/vendor/tailwind.css --minify"
   },
   "dependencies": {

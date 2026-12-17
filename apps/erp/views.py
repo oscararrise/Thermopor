@@ -2,7 +2,7 @@ import uuid
 from collections import Counter
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ValidationError, PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Count, Sum, Q
@@ -22,6 +22,15 @@ def show_error(request,error):
 
 @login_required
 def dashboard(request):
+    if hasattr(request, "agent"):
+        own = m.Order.objects.filter(seller=request.agent)
+        monthly = own.filter(created_at__date__gte=timezone.localdate().replace(day=1))
+        totals = {r["status"]: r["n"] for r in monthly.values("status").annotate(n=Count("pk"))}
+        return render(request, "seller_home.html", {
+            "month_count": sum(totals.values()),
+            "cards": [(code, label, totals.get(code, 0)) for code, label in m.STATUS_CHOICES],
+            "recent": own.order_by("-created_at")[:10],
+        })
     orders=m.Order.objects.all()
     counts={x["status"]:x["n"] for x in orders.values("status").annotate(n=Count("pk"))}
     plan=s.stock_plan()
@@ -67,6 +76,8 @@ def master(request,kind,pk=None):
     if pk is not None or request.GET.get("new") or request.method=="POST":
         instance=get_object_or_404(model,pk=pk) if pk else None
         form=f.translate(cls(request.POST if request.method=="POST" else None,instance=instance))
+        if kind == "vendedores" and not request.user.is_superuser:
+            form.fields.pop("user", None)
         if request.method=="POST" and form.is_valid():
             try:
                 with transaction.atomic():
@@ -117,6 +128,8 @@ def master(request,kind,pk=None):
 @login_required
 def orders(request):
     qs=m.Order.objects.select_related("seller","dispatch").order_by("-created_at")
+    if hasattr(request, "agent"):
+        qs = qs.filter(seller=request.agent)
     state=request.GET.get("state","")
     q=request.GET.get("q","")
     if state in dict(m.STATUS_CHOICES):
@@ -139,6 +152,12 @@ def orders(request):
 
 @login_required
 def order(request,pk=None):
+    agent = getattr(request, "agent", None)
+    if agent and pk:
+        own = get_object_or_404(m.Order, pk=pk, seller=agent)
+        if request.method != "GET" or "export" in request.GET:
+            raise PermissionDenied
+        return render(request, "seller_detail.html", {"order": own, "items": sorted(own.items.all(), key=product_key)})
     obj=get_object_or_404(m.Order,pk=pk) if pk else None
     items = sorted(obj.items.all(), key=product_key) if obj else []
     if obj and request.method == "GET" and request.GET.get("export") == "xlsx":
@@ -147,8 +166,15 @@ def order(request,pk=None):
     form=lines=None
     if editable:
         form=f.translate(f.OrderForm(request.POST if request.method=="POST" else None,instance=obj))
+        if agent:
+            form.fields["customer"].queryset = m.Customer.objects.filter(active=True, seller=agent)
+            form.fields["seller"].queryset = m.Seller.objects.filter(pk=agent.pk)
+            form.initial["seller"] = agent.pk
+            form.fields["seller"].disabled = True
         initial=[dict(product=i.product_id, quantity=i.quantity, unit_price=i.unit_price) for i in items]
         lines=f.Lines(request.POST if request.method=="POST" else None,initial=initial,prefix="lines")
+        if agent:
+            lines.form = f.SellerLineForm
         for line in lines:
             f.translate(line)
         if request.method=="POST" and form.is_valid() and lines.is_valid():
@@ -166,10 +192,10 @@ def order(request,pk=None):
         dispatch_form=f.translate(f.DispatchForm(instance=dispatch_obj,late=obj.status!="DISPATCH"))
     if dispatch_obj and obj.status in ("BILLING","INVOICED") and dispatch_obj.actual_date and not dispatch_obj.delivered_date:
         delivery_form=f.DeliveryForm(initial={"delivered_date":timezone.localdate()})
-    if obj and obj.status=="BILLING":
+    if obj and obj.status=="BILLING" and request.rights.get("invoice"):
         invoice_form=f.translate(f.InvoiceForm(instance=m.InvoiceReference.objects.filter(order=obj).first()))
     labels=dict(m.STATUS_CHOICES)
-    return render(request,"order.html",{"items":items,"back_label":labels.get(s.BACK.get(obj.status)) if obj else None,"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj else None,"cancel":obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
+    return render(request,"order.html",{"items":items,"back_label":labels.get(s.BACK.get(obj.status)) if obj else None,"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj and (obj.status != "BILLING" or invoice_form) else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj and (obj.status != "INVOICED" or request.rights.get("invoice")) else None,"cancel":request.rights.get("cancel") and obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
 
 @login_required
 @require_POST
@@ -236,7 +262,8 @@ def invoice(request,pk):
 
 @login_required
 def customer_defaults(request,pk):
-    c=get_object_or_404(m.Customer,pk=pk,active=True)
+    scope = {"seller": request.agent} if hasattr(request, "agent") else {}
+    c=get_object_or_404(m.Customer,pk=pk,active=True, **scope)
     return JsonResponse(dict(address=c.address,city=c.city_id,phone=c.phone,contact=c.contact,seller=c.seller_id,identification=c.identification,addresses=list(c.addresses.filter(active=True).values("id","address","city_id","phone","contact"))))
 @login_required
 def price(request):
@@ -245,12 +272,15 @@ def price(request):
         product=int(request.GET.get("product",""))
     except ValueError:
         return JsonResponse({"error":"Selección inválida"},status=400)
-    c=get_object_or_404(m.Customer,pk=customer)
-    p=get_object_or_404(m.Product,pk=product)
+    agent = getattr(request, "agent", None)
+    c=get_object_or_404(m.Customer,pk=customer, **({"seller": agent, "active": True} if agent else {}))
+    p=get_object_or_404(m.Product,pk=product, **({"active": True} if agent else {}))
     order_id=request.GET.get("order")
     order_id=int(order_id) if order_id and order_id.isdecimal() and len(order_id)<=18 else None
+    if agent and order_id:
+        get_object_or_404(m.Order, pk=order_id, seller=agent, customer=c)
     old=m.OrderItem.objects.filter(order_id=order_id,product=p).first() if order_id else None
-    return JsonResponse(dict(price=str(s.suggest_price(c,p,exclude_order=order_id)),vat_rate=str(old.vat_rate if old else p.vat_rate)))
+    return JsonResponse(dict(price=str(s.suggest_price(c,p,exclude_order=order_id,seller=agent)),vat_rate=str(old.vat_rate if old else p.vat_rate)))
 
 @login_required
 def production(request):

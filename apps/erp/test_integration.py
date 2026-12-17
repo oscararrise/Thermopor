@@ -29,7 +29,7 @@ from .services import (
 
 class IntegrationTests(TestCase):
     def setUp(self):
-        self.user=CustomUser.objects.create_user(username="integration",password="example-strong-password")
+        self.user=CustomUser.objects.create_user(is_superuser=True, username="integration",password="example-strong-password")
         self.city=City.objects.create(name="Cali",department="Valle")
         self.seller=Seller.objects.create(name="Demo vendedor")
         self.customer=Customer.objects.create(identification="00001",name="Demo cliente",address="Demo",city=self.city,seller=self.seller,created_by=self.user)

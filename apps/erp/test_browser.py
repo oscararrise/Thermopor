@@ -13,7 +13,7 @@ from .models import City, Customer, InvoiceReference, Order, OrderItem, Product,
 @skipUnless(os.environ.get("RUN_BROWSER_TESTS")=="1","Activar RUN_BROWSER_TESTS=1 con Chromium instalado.")
 class BrowserTest(StaticLiveServerTestCase):
     def test_login_and_responsive(self):
-        get_user_model().objects.create_user(username="browser",password="example-browser-password")
+        get_user_model().objects.create_user(is_superuser=True, username="browser",password="example-browser-password")
         user=get_user_model().objects.get(username="browser")
         city=City.objects.create(name="Cali",department="Valle")
         seller=Seller.objects.create(name="Vendedor demo")
@@ -96,7 +96,7 @@ class BrowserTest(StaticLiveServerTestCase):
 
 
     def test_order_form_search_and_responsive_table(self):
-        user=get_user_model().objects.create_user(username="order-browser",password="example-browser-password")
+        user=get_user_model().objects.create_user(is_superuser=True, username="order-browser",password="example-browser-password")
         city=City.objects.create(name="Cali",department="Valle")
         seller=Seller.objects.create(name="Vendedor demo")
         customer=Customer.objects.create(identification="001234",name="Álvaro",address="Calle 1",city=city,seller=seller,created_by=user)
@@ -140,4 +140,23 @@ class BrowserTest(StaticLiveServerTestCase):
                     page.get_by_role("button",name="Agregar producto").click()
                     self.assertEqual(page.locator("#line-list .line").count(),before+1)
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
+            browser.close()
+
+    def test_seller_phone(self):
+        from django.contrib.auth.models import Group
+        user = get_user_model().objects.create_user(username="mobile", password="example-browser-password")
+        user.groups.add(Group.objects.get_or_create(name="Vendedor")[0])
+        Seller.objects.create(name="Zona móvil", user=user)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(self.live_server_url + reverse("login"))
+            page.locator("#id_username").fill("mobile")
+            page.locator("#id_password").fill("example-browser-password")
+            page.get_by_role("button", name="Ingresar").click()
+            page.get_by_role("heading", name="Mis pedidos del mes").wait_for()
+            self.assertEqual(page.locator('a[href="/usuarios/"]').count(), 0)
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.goto(self.live_server_url + reverse("order_new"))
+            self.assertTrue(page.locator("#id_seller").is_disabled())
             browser.close()

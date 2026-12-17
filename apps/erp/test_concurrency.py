@@ -12,7 +12,7 @@ from .services import save_order, transition, record_production
 @skipUnless(connection.vendor=="postgresql","Los bloqueos de fila se prueban en PostgreSQL.")
 class ReservationConcurrencyTest(TransactionTestCase):
     def test_two_orders_cannot_reserve_same_stock(self):
-        user=CustomUser.objects.create_user(username="concurrent",password="test-only-password")
+        user=CustomUser.objects.create_user(is_superuser=True, username="concurrent",password="test-only-password")
         city=City.objects.create(name="Cali",department="Valle")
         seller=Seller.objects.create(name="Demo")
         customer=Customer.objects.create(identification="DEMO-CONCURRENT",name="Demo",address="Demo",city=city,seller=seller,created_by=user)
