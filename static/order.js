@@ -33,7 +33,28 @@ if(search && !customer.disabled){
  });
  customer.addEventListener('change',()=>{search.value='';filterCustomers();});
 }
-function fields(data){for(const [field,key] of Object.entries({delivery_address:'address',delivery_city:'city',phone:'phone',contact:'contact',seller:'seller'})){if(data[key]!==undefined)document.querySelector('#id_'+field).value=data[key]??'';}}
+function fields(data){
+ for(const [field,key] of Object.entries({delivery_address:'address',delivery_city:'city',phone:'phone',contact:'contact',seller:'seller'})){
+  if(data[key]===undefined)continue;
+  const input=document.getElementById('id_'+field);
+  input.value=data[key]??'';
+  const notice=document.getElementById(field+'-notice');
+  if(notice){
+   const searchInput=input.previousElementSibling;
+   if(searchInput?.classList.contains('search-select')){
+    searchInput.value='';
+    searchInput.dispatchEvent(new Event('input'));
+   }
+   notice.hidden=Boolean(input.value);
+  }
+ }
+}
+for(const field of ['delivery_city','seller']){
+ const input=document.getElementById('id_'+field);
+ input.addEventListener('change',()=>{
+  if(input.value)document.getElementById(field+'-notice').hidden=true;
+ });
+}
 function calc(){
  let subtotal=0,vat=0;
  for(const line of list.querySelectorAll('.line')){

@@ -37,6 +37,32 @@ class IntegrationTests(TestCase):
         self.client.force_login(self.user,backend="django.contrib.auth.backends.ModelBackend")
     def new_order(self):
         return save_order(dict(customer=self.customer,delivery_address="Demo",delivery_city=self.city,phone="",contact="",seller=self.seller,purchase_order="",notes="",includes_vat=True,remittance_mode="BRANDED"),[dict(product=self.product,packages=1,quantity=10,unit_price=Decimal("5000"))],self.user)
+    def test_new_order_layout_and_active_choices(self):
+        seller = Seller.objects.create(name="Comercial anterior", active=False)
+        city = City.objects.create(name="Ciudad anterior", department="Valle", active=False)
+        response = self.client.get(reverse("order_new"))
+        html = response.content.decode()
+        self.assertLess(html.index("<h2>Productos</h2>"), html.index("<h2>Transporte y factura</h2>"))
+        self.assertLess(html.index("<h2>Transporte y factura</h2>"), html.index("Guardar pedido"))
+        form = response.context["form"]
+        for field, kind, active, inactive in (
+            ("seller", "vendedores", self.seller, seller),
+            ("delivery_city", "ciudades", self.city, city),
+        ):
+            self.assertContains(response, f'href="{reverse("master", args=[kind])}" target="_blank"')
+            self.assertIn(active, form.fields[field].queryset)
+            self.assertNotIn(inactive, form.fields[field].queryset)
+            self.assertContains(response, f'id="{field}-notice"')
+
+    def test_existing_order_keeps_inactive_assignments(self):
+        order = self.new_order()
+        Seller.objects.filter(pk=self.seller.pk).update(active=False)
+        City.objects.filter(pk=self.city.pk).update(active=False)
+        response = self.client.get(reverse("order", args=[order.pk]))
+        form = response.context["form"]
+        self.assertIn(self.seller, form.fields["seller"].queryset)
+        self.assertIn(self.city, form.fields["delivery_city"].queryset)
+
     def advance(self,o,state):
         o.refresh_from_db()
         return transition(o.pk,state,self.user,o.version)

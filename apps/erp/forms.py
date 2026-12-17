@@ -1,6 +1,7 @@
 from django import forms
 import uuid
 from django.forms import formset_factory
+from django.db.models import Q
 from .models import Customer, City, Seller, Product, Order, OrderItem, ProductionRecord, Dispatch, InvoiceReference, DeliveryAddress
 
 def model_form(model, fields):
@@ -68,6 +69,16 @@ class OrderForm(forms.ModelForm):
         else:
             self.fields["customer"].queryset=Customer.objects.filter(active=True)
             self.initial["request_key"]=uuid.uuid4()
+        for field, model, message in (
+            ("seller", Seller, "Selecciona un vendedor activo."),
+            ("delivery_city", City, "Selecciona una ciudad activa."),
+        ):
+            allowed = Q(active=True)
+            if self.instance.pk:
+                # Existing orders may retain their original assignment after deactivation.
+                allowed |= Q(pk=getattr(self.instance, field + "_id"))
+            self.fields[field].queryset = model.objects.filter(allowed).order_by("name", "pk")
+            self.fields[field].error_messages["invalid_choice"] = message
         self.fields["notes"].widget=forms.Textarea(attrs={"rows":2})
 LineForm=model_form(OrderItem,("product","packages","quantity","unit_price"))
 Lines=formset_factory(LineForm,extra=1,min_num=1,validate_min=True,max_num=100,validate_max=True,can_delete=True)
