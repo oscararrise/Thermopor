@@ -14,7 +14,6 @@ class MasterForm(forms.ModelForm):
         keys, message = {
             Customer: (("identification",), "Ya existe un cliente con este NIT o cédula."),
             Seller: (("name",), "Ya existe un vendedor con este nombre."),
-            Product: (("name",), "Ya existe un producto con este nombre."),
             City: (("name", "department"), "Ya existe la ciudad con ese departamento."),
             DeliveryAddress: (("address",), "Ya existe esta dirección para el cliente en esa ciudad."),
         }[model]
@@ -47,7 +46,7 @@ class CustomerForm(MasterForm):
         super().__init__(*args,**kwargs)
         if self.instance.pk:
             self.fields["identification"].disabled=True
-ProductForm=forms.modelform_factory(Product,form=MasterForm,fields=("name","list_price","vat_rate","active"))
+ProductForm=model_form(Product,("name","list_price","vat_rate","active"))
 SellerForm=forms.modelform_factory(Seller,form=MasterForm,fields=("name","user","active"))
 class CityForm(MasterForm):
     class Meta:

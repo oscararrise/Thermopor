@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from . import forms as f, models as m, services as s
+from .reports import master_export
 from .operations import ALERTS, alert_filters, delivery_state
 
 MASTER={"clientes":(m.Customer,f.CustomerForm,"Clientes"),"productos":(m.Product,f.ProductForm,"Productos"),"vendedores":(m.Seller,f.SellerForm,"Vendedores"),"ciudades":(m.City,f.CityForm,"Ciudades"),"direcciones":(m.DeliveryAddress,f.AddressForm,"Direcciones")}
@@ -78,11 +79,13 @@ def master(request,kind,pk=None):
                 return redirect("master",kind=kind)
             except (ValidationError,IntegrityError,ValueError) as error:
                 show_error(request,error)
-        return render(request,"form.html",{"title":title,"form":form,"back":reverse("master",kwargs={"kind":kind})})
+        return render(request,"form.html",{"title":title,"kind":kind,"form":form,"back":reverse("master",kwargs={"kind":kind})})
     qs=model.objects.all().order_by("name" if kind!="direcciones" else "address","pk")
     related={"clientes":("city","seller"),"direcciones":("customer","city"),"vendedores":("user",)}
     if kind in related:
         qs=qs.select_related(*related[kind])
+    if request.GET.get("export") == "xlsx":
+        return master_export(kind, title, qs)
     counts=qs.aggregate(total=Count("pk"),enabled_count=Count("pk",filter=Q(active=True)))
     counts={"total":counts["total"],"active":counts["enabled_count"],"inactive":counts["total"]-counts["enabled_count"]}
     q=request.GET.get("q","").strip()

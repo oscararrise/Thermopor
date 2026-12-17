@@ -282,6 +282,62 @@ def display_metric(item):
 def display_rows(headers,rows):
     return [[report_value(value,header) for value,header in zip(row,headers)] for row in rows]
 
+# Column labels, widths and values follow the directory tables.
+MASTER_EXPORTS = {
+    "clientes": (
+        ("Cliente", "NIT / cédula", "Ciudad", "Departamento", "Contacto", "Teléfono", "Vendedor"),
+        (40, 22, 26, 24, 30, 22, 30),
+        lambda x: (x.name, x.identification, x.city.name, x.city.department, x.contact, x.phone, x.seller.name),
+    ),
+    "productos": (
+        ("Producto", "Código", "Precio lista (COP)", "IVA"),
+        (46, 42, 24, 15),
+        lambda x: (x.name, str(x.code), x.list_price, x.vat_rate / Decimal("100")),
+    ),
+    "vendedores": (
+        ("Vendedor", "Usuario asociado"), (36, 36),
+        lambda x: (x.name, str(x.user) if x.user_id else ""),
+    ),
+    "ciudades": (
+        ("Ciudad", "Departamento"), (32, 32),
+        lambda x: (x.name, x.department),
+    ),
+    "direcciones": (
+        ("Dirección", "Cliente", "Ciudad", "Contacto", "Teléfono"),
+        (48, 40, 26, 30, 22),
+        lambda x: (x.address, x.customer.name, x.city.name, x.contact, x.phone),
+    ),
+}
+
+
+def master_export(kind, title, records):
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    headers, widths, values = MASTER_EXPORTS[kind]
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = title
+    sheet.append((*headers, "Estado"))
+    for row, item in enumerate(records.iterator(chunk_size=1000), start=2):
+        for col, value in enumerate((*values(item), "Activo" if item.active else "Inactivo"), start=1):
+            cell = sheet.cell(row, col)
+            if isinstance(value, str):
+                cell.value = ILLEGAL_CHARACTERS_RE.sub("", value)
+                cell.data_type = "s"  # Preserve identifiers and never evaluate user text as a formula.
+            else:
+                cell.value = value
+                if kind == "productos":
+                    cell.number_format = '0.00%' if col == 4 else '"$" #,##0.00'
+    format_sheet(sheet)
+    for col, width in enumerate((*widths, 16), start=1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+    buffer = BytesIO()
+    workbook.save(buffer)
+    response = export_response(buffer.getvalue(), kind)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 def export_response(content,kind):
     response=HttpResponse(content,content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     response["Content-Disposition"]=f'attachment; filename="thermopor-{kind}.xlsx"'

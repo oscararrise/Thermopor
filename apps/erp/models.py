@@ -1,5 +1,7 @@
 import uuid
-from django.db import models
+import unicodedata
+from django.core.exceptions import ValidationError
+from django.db import connection, models, transaction
 from django.core.validators import MinValueValidator, MaxValueValidator
 STATUS_CHOICES=[('ORDER','Pedido'),('PRODUCTION','Para producción'),('DISPATCH','Para despachar'),('BILLING','Para facturar'),('INVOICED','Facturado'),('CANCELLED','Anulado')]
 from django.contrib.auth.models import AbstractUser
@@ -59,6 +61,30 @@ class Product(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
         constraints=[models.CheckConstraint(condition=models.Q(list_price__gte=0,vat_rate__gte=0,vat_rate__lte=100),name='product_valid')]
+    @staticmethod
+    def name_key(value):
+        value = unicodedata.normalize("NFKC", value or "")
+        value = value.replace("\u200b", "").replace("\ufeff", "")
+        return " ".join(value.split()).casefold()
+
+    def clean(self):
+        super().clean()
+        key = self.name_key(self.name)
+        if not key:
+            raise ValidationError({"name": "Ingresa el nombre del producto."})
+        others = Product.objects.exclude(pk=self.pk).values_list("name", flat=True)
+        if any(self.name_key(name) == key for name in others.iterator()):
+            raise ValidationError({"name": "Ya existe un producto con este nombre. Revisa también los inactivos."})
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        # Use the same transaction lock as the directory, including for direct ORM saves.
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ["erp.master.productos"])
+        self.clean()
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return self.name
 
