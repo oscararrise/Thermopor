@@ -3,3 +3,8 @@
 @media(max-width:768px){.analytics-grid{grid-template-columns:1fr}.bar-row{grid-template-columns:minmax(75px,1fr) minmax(55px,1fr) auto}.login-logo{width:min(300px,100%)}.chart-panel canvas{max-height:190px}}
 
 .nav-icon{width:15px;height:15px;vertical-align:middle}.menu .nav-icon{display:none}@media(max-width:768px){.menu .nav-icon{display:inline-block}}
+@media screen and (max-width:520px){
+  .login .login-form{padding:16px;grid-template-columns:minmax(0,1fr)}
+  .login .login-form form{min-width:0;padding:20px}
+  .login .login-form input:not([type=checkbox]),.login .login-form button{font-size:16px;min-height:44px;max-width:100%}
+}

@@ -195,12 +195,12 @@ class ProductionRecord(models.Model):
     date = models.DateField()
     shift = models.PositiveSmallIntegerField(choices=[(1,'Turno 1'),(2,'Turno 2')])
     product = models.ForeignKey("erp.Product", on_delete=models.PROTECT)
-    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(0)])
     notes = models.TextField(blank=True)
     user = models.ForeignKey("erp.CustomUser", on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta:
-        constraints=[models.UniqueConstraint(fields=['date','shift','product'],name='production_unique'),models.CheckConstraint(condition=models.Q(quantity__gt=0,shift__in=[1,2]),name='production_valid')]
+        constraints=[models.UniqueConstraint(fields=['date','shift','product'],name='production_unique'),models.CheckConstraint(condition=models.Q(quantity__gte=0,shift__in=[1,2]),name='production_valid')]
     def __str__(self):
         return str(self.product)
 

@@ -74,3 +74,22 @@ class WorkspaceTest(TestCase):
         edit = reverse("master_edit", args=["vendedores", seller.pk])
         self.assertRedirects(self.client.post(edit, {"name": seller.name}), reverse("master", args=["vendedores"]))
         self.assertContains(self.client.post(edit, {"name": "Equipo demo"}), "Ya existe")
+
+    def test_historical_duplicate_names_across_statuses(self):
+        from .models import Product
+
+        Product.objects.bulk_create([
+            Product(name="Thermogel 150 g", list_price=100),
+            Product(name="THERMOGEL  150 G", list_price=50, active=False),
+            Product(name="Nevera 10 L", list_price=150),
+        ])
+        url = reverse("master", args=["productos"])
+        self.assertContains(self.client.get(url), "Ver duplicados")
+        page = self.client.get(url, {"duplicates": "1"})
+        self.assertEqual(page.context["duplicate_groups"], 1)
+        self.assertEqual(page.context["page"].paginator.count, 2)
+        self.assertContains(page, "Nombre duplicado · 2 registros", count=2)
+        self.assertNotContains(page, "Nevera 10 L")
+        active = self.client.get(url, {"duplicates": "1", "active": "1"})
+        self.assertEqual(active.context["page"].paginator.count, 1)
+        self.assertEqual(Product.objects.count(), 3)

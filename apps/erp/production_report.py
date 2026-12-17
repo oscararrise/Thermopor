@@ -5,6 +5,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db import IntegrityError
 from django.db.models import Case, Sum, When
 from django.db.models.functions import TruncMonth, TruncYear
 from django.shortcuts import get_object_or_404, redirect, render
@@ -14,7 +15,7 @@ from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 from .catalog import ProductChoice, product_key
-from .models import AuditLog, Product, ProductionRecord
+from .models import InventoryBalance, AuditLog, Product, ProductionRecord
 from .reports import export_response, format_sheet
 from .services import correct_production
 
@@ -45,7 +46,7 @@ class Filters(forms.Form):
 
 class Correction(forms.Form):
     expected_quantity = forms.IntegerField(widget=forms.HiddenInput)
-    quantity = forms.IntegerField(label="Cantidad total corregida", min_value=1, max_value=2147483647,
+    quantity = forms.IntegerField(label="Cantidad total corregida", min_value=0, max_value=2147483647,
                                   help_text="Escribe el conteo final del turno, no la diferencia.")
     reason = forms.CharField(label="Motivo de la corrección", max_length=500,
                              widget=forms.Textarea(attrs={"rows": 3}))
@@ -142,11 +143,27 @@ def production_report(request):
 @require_http_methods(["GET", "POST"])
 def production_correct(request, pk):
     record = get_object_or_404(ProductionRecord.objects.select_related("product", "user"), pk=pk)
+    def stock():
+        return InventoryBalance.objects.filter(
+            product_id=record.product_id, warehouse__name="Principal"
+        ).values_list("physical", "reserved").first() or (0, 0)
+
     form = Correction(request.POST if request.method == "POST" else None,
                       initial={"expected_quantity": record.quantity, "quantity": record.quantity})
     if request.method == "POST" and form.is_valid():
         try:
-            delta = correct_production(pk, user=request.user, **form.cleaned_data)
+            expected = None
+            if "physical" in request.POST or "reserved" in request.POST:
+                try:
+                    expected = (int(request.POST["physical"]), int(request.POST["reserved"]))
+                except (KeyError, ValueError):
+                    raise ValidationError("Recarga la página para consultar los saldos.")
+            delta = correct_production(pk, user=request.user, expected_stock=expected, **form.cleaned_data)
+        except IntegrityError:
+            # A rolling deployment may still have the old positive-only constraint.
+            if form.cleaned_data["quantity"] != 0:
+                raise
+            form.add_error("quantity", "No se pudo guardar el cero. Verifica con administración la migración de producción.")
         except ValidationError as error:
             record.refresh_from_db()
             if record.quantity != form.cleaned_data["expected_quantity"]:
@@ -160,4 +177,8 @@ def production_correct(request, pk):
             return redirect(reverse("production_report") + ("?" + query if query else "") + "#detalle")
     history = AuditLog.objects.filter(entity="productionrecord", entity_id=str(pk),
                                       action="production.correct").select_related("user").order_by("-pk")
-    return render(request, "production_correct.html", {"record": record, "form": form, "history": history})
+    physical, reserved = stock()
+    return render(request, "production_correct.html", {
+        "record": record, "form": form, "history": history, "physical": physical,
+        "reserved": reserved, "available": physical - reserved,
+    })

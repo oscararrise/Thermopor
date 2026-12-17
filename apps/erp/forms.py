@@ -84,6 +84,7 @@ class OrderForm(forms.ModelForm):
 LineForm=forms.modelform_factory(OrderItem, fields=("product","quantity","unit_price"), field_classes={"product": ProductChoice})
 Lines=formset_factory(LineForm,extra=1,min_num=1,validate_min=True,max_num=100,validate_max=True,can_delete=True)
 class ProductionForm(forms.ModelForm):
+    quantity = forms.IntegerField(min_value=1, max_value=2147483647, label="Cantidad buena")
     class Meta:
         model=ProductionRecord
         field_classes={"product": ProductChoice}

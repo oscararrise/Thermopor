@@ -71,3 +71,33 @@ class ProductionReportTest(TestCase):
         self.assertEqual(book["Mes"]["B2"].value, 115)
         self.assertEqual(book["Detalle"].max_row, 3)
         self.assertEqual(book["Detalle"]["F2"].data_type, "s")
+
+    def test_correct_to_zero_then_restore(self):
+        response = self.client.get(self.edit)
+        self.assertContains(response, 'id="new-available"')
+        self.assertEqual(response.context["physical"], 100)
+        self.assertEqual(response.context["available"], 100)
+        data = {"expected_quantity": 100, "physical": 100, "reserved": 0,
+                "quantity": 0, "reason": "Conteo duplicado en papel"}
+        self.assertEqual(self.client.post(self.edit, data).status_code, 302)
+        self.assertEqual(ProductionRecord.objects.get().quantity, 0)
+        self.assertEqual(InventoryBalance.objects.get().physical, 0)
+        self.assertEqual(self.client.get(self.report).context["total"], 0)
+        log = AuditLog.objects.get(action="production.correct")
+        self.assertEqual((log.details["physical_before"], log.details["physical_after"]), (100, 0))
+        self.assertEqual(correct_production(self.entry.pk, 25, 0, "Reconteo", self.user), 25)
+        self.assertEqual(InventoryBalance.objects.get().physical, 25)
+        with self.assertRaises(ValidationError):
+            self.produce(self.entry.date, 2, 0)
+        with self.assertRaises(ValidationError):
+            correct_production(self.entry.pk, -1, 25, "Inválido", self.user)
+
+    def test_changed_or_reserved_stock_blocks_zero(self):
+        InventoryBalance.objects.update(reserved=15)
+        data = {"expected_quantity": 100, "physical": 100, "reserved": 0,
+                "quantity": 0, "reason": "Reconteo"}
+        self.assertContains(self.client.post(self.edit, data), "El inventario cambió")
+        self.assertContains(self.client.post(self.edit, {**data, "reserved": 15}), "Solo hay 85")
+        self.assertEqual(InventoryBalance.objects.get().physical, 100)
+        self.assertEqual(ProductionRecord.objects.get().quantity, 100)
+        self.assertEqual(InventoryMovement.objects.count(), 1)

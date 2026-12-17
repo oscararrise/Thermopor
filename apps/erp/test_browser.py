@@ -77,6 +77,21 @@ class BrowserTest(StaticLiveServerTestCase):
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
                     if route=="analytics":
                         self.assertTrue(page.locator(".chart-donut").first.is_visible())
+            for width in (320, 390, 768):
+                page.set_viewport_size({"width":width, "height":840})
+                for path in (reverse("plan"), reverse("inventory"), reverse("production"),
+                             reverse("production_report"), reverse("master", args=["productos"]),
+                             reverse("reports"), reverse("remittance", args=[order.pk])):
+                    with self.subTest(width=width, path=path):
+                        response = page.goto(self.live_server_url + path)
+                        self.assertEqual(response.status, 200)
+                        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width + 1)
+                page.goto(self.live_server_url + reverse("order", args=[order.pk]))
+                page.locator('input[name="reason"]').fill("Prueba de cancelación")
+                page.once("dialog", lambda dialog: dialog.dismiss())
+                page.get_by_role("button", name="Regresar a Para facturar").click()
+                order.refresh_from_db()
+                self.assertEqual(order.status, "INVOICED")
             browser.close()
 
 
@@ -100,6 +115,10 @@ class BrowserTest(StaticLiveServerTestCase):
                     page.set_viewport_size({"width":width,"height":900})
                     page.goto(self.live_server_url+reverse("order_new"))
                     page.locator("#customer-search").wait_for(state="visible")
+                    if width <= 760:
+                        self.assertTrue(page.locator(".line-mobile-label").first.is_visible())
+                        self.assertTrue(page.locator(".order-lines").evaluate(
+                            "(table) => table.scrollWidth <= table.parentElement.clientWidth + 1"))
                     page.locator("#customer-search").fill("alvaro")
                     self.assertEqual(page.locator("#id_customer option").count(),2)
                     page.locator("#customer-search").fill("001234")

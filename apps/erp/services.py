@@ -44,6 +44,8 @@ def movement(balance, quantity, kind, user, reference, reason=""):
 @transaction.atomic
 def record_production(data, user):
     product = data["product"]
+    if data["quantity"] < 1:
+        raise ValidationError("El registro inicial debe tener al menos una unidad.")
     if not product.active or data["date"] > timezone.localdate():
         raise ValidationError("Producto inactivo o fecha futura.")
     balance = lock_balance(product.pk)
@@ -55,7 +57,7 @@ def record_production(data, user):
     return obj
 
 @transaction.atomic
-def correct_production(record_id, quantity, expected_quantity, reason, user):
+def correct_production(record_id, quantity, expected_quantity, reason, user, expected_stock=None):
     from uuid import uuid4
 
     record = ProductionRecord.objects.select_for_update().get(pk=record_id)
@@ -68,6 +70,9 @@ def correct_production(record_id, quantity, expected_quantity, reason, user):
     if not delta:
         raise ValidationError("La cantidad es igual a la registrada.")
     balance = lock_balance(record.product_id)
+    physical_before = balance.physical
+    if expected_stock is not None and expected_stock != (balance.physical, balance.reserved):
+        raise ValidationError("El inventario cambió. Revisa los nuevos saldos antes de confirmar.")
     if balance.physical + delta < balance.reserved:
         raise ValidationError(
             f"No puedes descontar {-delta} unidades. Solo hay "
@@ -82,6 +87,7 @@ def correct_production(record_id, quantity, expected_quantity, reason, user):
         "date": record.date.isoformat(), "shift": record.shift, "product": record.product_id,
         "before": expected_quantity, "after": quantity, "delta": delta,
         "reason": reason, "movement": reference,
+        "physical_before": physical_before, "physical_after": balance.physical, "reserved": balance.reserved,
     })
     return delta
 

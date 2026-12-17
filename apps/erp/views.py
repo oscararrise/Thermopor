@@ -1,4 +1,5 @@
 import uuid
+from collections import Counter
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -100,9 +101,18 @@ def master(request,kind,pk=None):
     active=request.GET.get("active","")
     if active in ("1","0"):
         qs=qs.filter(active=active=="1")
+    duplicates_only = kind == "productos" and request.GET.get("duplicates") == "1"
+    duplicate_groups = 0
     if kind == "productos":
-        qs = sorted(qs, key=product_key)
-    return render(request,"master.html",{"title":title,"kind":kind,"page":Paginator(qs,25).get_page(request.GET.get("page")),"q":q,"active":active,"counts":counts})
+        names = Counter(m.Product.name_key(name) for name in model.objects.values_list("name", flat=True))
+        duplicate_groups = sum(count > 1 for count in names.values())
+        products = []
+        for product in qs:
+            product.match_count = names[m.Product.name_key(product.name)]
+            if not duplicates_only or product.match_count > 1:
+                products.append(product)
+        qs = sorted(products, key=product_key)
+    return render(request,"master.html",{"duplicates_only": duplicates_only, "duplicate_groups": duplicate_groups,"title":title,"kind":kind,"page":Paginator(qs,25).get_page(request.GET.get("page")),"q":q,"active":active,"counts":counts})
 
 @login_required
 def orders(request):
@@ -287,4 +297,6 @@ def inventory(request):
 @login_required
 def remittance(request,pk):
     obj=get_object_or_404(m.Order,pk=pk,status__in=["DISPATCH","BILLING","INVOICED"])
-    return render(request,"remittance_cash.html" if obj.remittance_mode=="CASH" else "remittance_branded.html",{"order":obj,"items":sorted(obj.items.all(), key=product_key)})
+    items = sorted(obj.items.all(), key=product_key)
+    return render(request, "remittance_cash.html" if obj.remittance_mode == "CASH" else "remittance_branded.html",
+                  {"order": obj, "items": items, "total_packages": sum(i.packages for i in items)})

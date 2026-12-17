@@ -231,3 +231,54 @@ body.industrial{display:grid;grid-template-columns:var(--side-width) minmax(0,1f
 @media(min-width:1490px){.industrial .home-alert-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:520px){.industrial .priority-card .priority-label{font-size:14px}.industrial .priority-card strong{font-size:24px}.industrial .priority-card .priority-note{font-size:12px}}
 .report-metric-warning strong,.report-mini-warning strong{color:#955900}
+
+
+/* Production and catalogue review */
+.industrial .duplicate-note{display:inline-block;background:#fff1cf;color:#754409;border-radius:5px;padding:3px 7px;font-size:12px;margin-top:5px}
+.industrial .stock-preview{min-width:0;width:100%;table-layout:fixed}
+.industrial .stock-preview :is(td,th){text-align:right;white-space:normal;overflow-wrap:anywhere}
+.industrial .stock-preview :is(td,th):first-child{text-align:left;width:41%}
+.industrial #production-correction button:disabled{opacity:.55;cursor:not-allowed}
+.industrial .line-mobile-label{display:none}
+
+@media screen and (max-width:760px){
+  .industrial :is(.app-main,.content,.card,.heading>*,.filters>*,.fields>*,.directory-panel,.table-wrap){min-width:0;max-width:100%;box-sizing:border-box}
+  .industrial .heading,.industrial .totals,.industrial .filters,.industrial .pagination{flex-wrap:wrap;gap:10px}
+  .industrial .heading>div,.industrial .top-actions{flex-wrap:wrap}
+  .industrial .content :is(h1,h2,p,.notice,.button,button){overflow-wrap:anywhere;white-space:normal}
+  .industrial .content :is(.button,button),.industrial .topbar :is(summary,button,.button),.industrial .side-link{min-height:44px;height:auto}
+  .industrial .topbar .utility-nav .module,.industrial .topbar .account-menu,.industrial .top-actions,.industrial .utility-nav{position:static}
+  .industrial .topbar{position:relative}
+  .industrial .topbar :is(.module,.account-menu) .menu-pop,.industrial .topbar .utility-nav .module:first-child .menu-pop{
+    left:10px;right:10px;top:100%;min-width:0;width:auto;max-width:none;max-height:60vh;overflow-y:auto
+  }
+  .industrial .content :is(input:not([type=checkbox]):not([type=radio]),select,textarea),.industrial .global-search input{
+    min-width:0;max-width:100%;font-size:16px;min-height:42px;box-sizing:border-box
+  }
+  .industrial .content .search-select{font-size:16px!important}
+  .industrial .table-wrap{overflow-x:auto;overscroll-behavior-x:contain}
+  .industrial .directory-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .industrial .directory-stat{overflow-wrap:anywhere;padding:10px}
+  .industrial .report-tabs{flex-wrap:wrap;gap:6px}
+  .industrial .fields>p,.industrial .filter-label,.industrial .directory-filters label{min-width:0}
+  .industrial .table-wrap .order-lines{display:block;min-width:0!important;width:100%}
+  .industrial .order-lines thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .industrial .order-lines tbody{display:block;width:100%}
+  .industrial .order-lines tr.line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:14px 0;border-top:1px solid var(--border)}
+  .industrial .order-lines tr.line td{display:block;min-width:0;padding:0;border:0;white-space:normal;text-align:left;overflow-wrap:anywhere}
+  .industrial .order-lines tr.line td:first-child{grid-column:1/-1}
+  .industrial .order-lines .line-mobile-label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
+  .industrial .order-lines td input[type=checkbox]{width:22px;height:22px}
+  .industrial .order-lines td :is(input:not([type=checkbox]),select){width:100%;min-width:0}
+  .industrial .order-lines .line-total{font-weight:700}
+}
+@media screen and (max-width:520px){
+  .industrial .directory-stat .stat-icon{display:none}
+  .industrial .content .directory-filters,.industrial .content .fields{display:grid;grid-template-columns:minmax(0,1fr)}
+  .industrial .content .directory-filters :is(input,select){max-width:100%}
+  .industrial .content .stock-preview :is(th,td){padding:9px 4px;font-size:13px}
+  .industrial .topbar .top-actions{max-width:100%;min-width:0}
+  .industrial .content .heading>div{width:100%}
+  .industrial .content .heading .button{flex:1 1 auto;text-align:center}
+  .industrial .workspace-footer{flex-wrap:wrap}
+}

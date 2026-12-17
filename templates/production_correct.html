@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% load erp_format %}
+{% load erp_format static %}
 {% block content %}
 <div class="heading"><div><p class="eyebrow">INVENTARIO / PRODUCCIÓN</p><h1>Corregir producción</h1></div>
   <a href="{% url 'production_report' %}{% querystring %}#detalle">← Volver al reporte</a>
@@ -9,13 +9,28 @@
   <p>{{ record.date|date:"d/m/Y" }} · {{ record.get_shift_display }} · Registrado por {{ record.user }}</p>
   <p>Conteo actual de <strong>{{ record.quantity|grouped }} unidades</strong></p>
   {% if record.notes %}<p>{{ record.notes }}</p>{% endif %}
-  <form method="post">{% csrf_token %}{{ form.as_p }}
-    <p>El inventario cambiará únicamente por la diferencia entre ambos conteos.</p>
+  <form method="post" id="production-correction">{% csrf_token %}
+    <input type="hidden" name="physical" value="{{ physical|stringformat:'d' }}">
+    <input type="hidden" name="reserved" value="{{ reserved|stringformat:'d' }}">
+    {{ form.as_p }}
+    <h3>Impacto en inventario</h3>
+    <div class="table-wrap"><table class="stock-preview">
+      <thead><tr><th>Unidades</th><th>Antes</th><th>Después</th></tr></thead>
+      <tbody>
+        <tr><td>Físicas</td><td>{{ physical|grouped }}</td><td id="new-physical">—</td></tr>
+        <tr><td>Reservadas</td><td>{{ reserved|grouped }}</td><td>{{ reserved|grouped }}</td></tr>
+        <tr><td>Disponibles</td><td>{{ available|grouped }}</td><td id="new-available">—</td></tr>
+      </tbody>
+    </table></div>
+    <p id="stock-feedback" role="status">El inventario se ajustará por la diferencia entre ambos conteos.</p>
     <button>Guardar corrección y actualizar inventario</button>
   </form>
 </section>
 {% if history %}<section class="card"><h2>Historial de correcciones</h2>
   {% for entry in history %}<p>{{ entry.created_at|date:"d/m/Y H:i" }} · {{ entry.user }} ·
-    {{ entry.details.before|grouped }} → {{ entry.details.after|grouped }} unidades · {{ entry.details.reason }}</p>{% endfor %}
+    {{ entry.details.before|grouped }} → {{ entry.details.after|grouped }} unidades · {{ entry.details.reason }}
+    {% if entry.details.physical_before != None %}<br>Inventario físico de {{ entry.details.physical_before|grouped }} a {{ entry.details.physical_after|grouped }} unidades.{% endif %}</p>{% endfor %}
 </section>{% endif %}
 {% endblock %}
+
+{% block scripts %}<script src="{% static 'production-correction.js' %}" defer></script>{% endblock %}
