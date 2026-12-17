@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% load erp_format %}
+{% block content %}
+<div class="heading"><div><p class="eyebrow">INVENTARIO / PRODUCCIÓN</p><h1>Corregir producción</h1></div>
+  <a href="{% url 'production_report' %}{% querystring %}#detalle">← Volver al reporte</a>
+</div>
+<section class="card">
+  <h2>{{ record.product }}</h2>
+  <p>{{ record.date|date:"d/m/Y" }} · {{ record.get_shift_display }} · Registrado por {{ record.user }}</p>
+  <p>Conteo actual de <strong>{{ record.quantity|grouped }} unidades</strong></p>
+  {% if record.notes %}<p>{{ record.notes }}</p>{% endif %}
+  <form method="post">{% csrf_token %}{{ form.as_p }}
+    <p>El inventario cambiará únicamente por la diferencia entre ambos conteos.</p>
+    <button>Guardar corrección y actualizar inventario</button>
+  </form>
+</section>
+{% if history %}<section class="card"><h2>Historial de correcciones</h2>
+  {% for entry in history %}<p>{{ entry.created_at|date:"d/m/Y H:i" }} · {{ entry.user }} ·
+    {{ entry.details.before|grouped }} → {{ entry.details.after|grouped }} unidades · {{ entry.details.reason }}</p>{% endfor %}
+</section>{% endif %}
+{% endblock %}

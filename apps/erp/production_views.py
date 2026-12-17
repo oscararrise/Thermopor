@@ -6,6 +6,7 @@ from django.db import transaction, IntegrityError
 from django.forms import formset_factory
 from django.shortcuts import render, redirect
 from django.utils import timezone
+from .catalog import ProductChoice
 from .models import Product
 from .services import record_production
 
@@ -14,7 +15,7 @@ class Header(forms.Form):
     shift=forms.TypedChoiceField(label="Turno",choices=[(1,"Turno 1"),(2,"Turno 2")],coerce=int)
 
 class Row(forms.Form):
-    product=forms.ModelChoiceField(label="Producto",queryset=Product.objects.filter(active=True).order_by("name"))
+    product=ProductChoice(label="Producto",queryset=Product.objects.filter(active=True).order_by("name"))
     quantity=forms.IntegerField(label="Cantidad buena",min_value=1)
     notes=forms.CharField(label="Observaciones",required=False,max_length=1000)
 

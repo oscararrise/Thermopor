@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+{% load erp_format %}
+{% block content %}
+<div class="heading">
+  <div><p class="eyebrow">INVENTARIO / PRODUCCIÓN</p><h1>Reporte de producción</h1>
+  <p>Consulta las unidades buenas registradas y corrige el conteo de cada turno.</p></div>
+  <a class="button" href="{% url 'production' %}">Registrar producción</a>
+</div>
+<form class="card" method="get">
+  {{ form.non_field_errors }}
+  <div class="fields">{% for field in form %}<p>{{ field.label_tag }}{{ field.errors }}{{ field }}</p>{% endfor %}</div>
+  <button>Consultar</button> <a class="button secondary" href="{% url 'production_report' %}">Limpiar filtros</a>
+</form>
+{% if summary %}
+<section class="card">
+  <div class="heading"><h2>{{ total|grouped }} unidades producidas</h2>
+    <a class="button" href="{% querystring export='xlsx' page=None summary=None %}">Descargar Excel</a>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Periodo</th>{% if group == 'shift' %}<th>Turno</th>{% endif %}<th>Unidades</th></tr></thead>
+    <tbody>{% for row in summary %}
+      <tr><td>{{ row.label }}</td>{% if group == 'shift' %}<td>Turno {{ row.shift }}</td>{% endif %}<td>{{ row.units|grouped }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% if summary.has_other_pages %}<nav class="filters" aria-label="Páginas del resumen">
+    {% if summary.has_previous %}<a href="{% querystring summary=summary.previous_page_number %}">← Anterior</a>{% endif %}
+    <span>{{ summary.number }} de {{ summary.paginator.num_pages }}</span>
+    {% if summary.has_next %}<a href="{% querystring summary=summary.next_page_number %}">Siguiente →</a>{% endif %}
+  </nav>{% endif %}
+</section>
+<section class="card" id="detalle">
+  <h2>Detalle por producto y turno</h2>
+  <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Turno</th><th>Producto</th><th>Unidades</th><th>Registrado por</th><th>Acción</th></tr></thead>
+    <tbody>{% for item in page %}
+      <tr><td>{{ item.date|date:"d/m/Y" }}</td><td>{{ item.shift }}</td><td>{{ item.product }}</td>
+      <td>{{ item.quantity|grouped }}</td><td>{{ item.user }}</td>
+      <td><a class="edit-action" href="{% url 'production_correct' item.pk %}{% querystring %}">Corregir</a></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% if page.has_other_pages %}<nav class="filters" aria-label="Páginas del detalle">
+    {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}#detalle">← Anterior</a>{% endif %}
+    <span>{{ page.number }} de {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}#detalle">Siguiente →</a>{% endif %}
+  </nav>{% endif %}
+  <a class="button secondary" href="{% querystring export='xlsx' page=None summary=None %}">Descargar Excel completo con filtros</a>
+</section>
+{% elif not form.errors %}<p class="card">No hay producción registrada para los filtros seleccionados.</p>{% endif %}
+{% endblock %}

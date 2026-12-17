@@ -55,6 +55,38 @@ def record_production(data, user):
     return obj
 
 @transaction.atomic
+def correct_production(record_id, quantity, expected_quantity, reason, user):
+    from uuid import uuid4
+
+    record = ProductionRecord.objects.select_for_update().get(pk=record_id)
+    if record.quantity != expected_quantity:
+        raise ValidationError("Otro usuario cambió el conteo. Revisa la cantidad actual y vuelve a intentarlo.")
+    reason = reason.strip()
+    if not reason:
+        raise ValidationError("Indica el motivo de la corrección.")
+    delta = quantity - record.quantity
+    if not delta:
+        raise ValidationError("La cantidad es igual a la registrada.")
+    balance = lock_balance(record.product_id)
+    if balance.physical + delta < balance.reserved:
+        raise ValidationError(
+            f"No puedes descontar {-delta} unidades. Solo hay "
+            f"{balance.physical - balance.reserved} disponibles sin reservar."
+        )
+    record.quantity = quantity
+    record.full_clean()
+    record.save(update_fields=["quantity"])
+    reference = f"production-correction:{record.pk}:{uuid4()}"
+    movement(balance, delta, "PRODUCTION_FIX", user, reference, reason)
+    audit(user, "production.correct", record, {
+        "date": record.date.isoformat(), "shift": record.shift, "product": record.product_id,
+        "before": expected_quantity, "after": quantity, "delta": delta,
+        "reason": reason, "movement": reference,
+    })
+    return delta
+
+
+@transaction.atomic
 def adjust_stock(product, quantity, kind, reason, user, request_key):
     if kind not in ("INITIAL","ADJUSTMENT","RETURN") or not reason.strip():
         raise ValidationError("Tipo o motivo inválido.")

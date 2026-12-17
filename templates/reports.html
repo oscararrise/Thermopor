@@ -8,6 +8,7 @@
  <nav class="report-tabs" aria-label="Reportes administrativos">
   <a href="{{ overview_url }}" {% if kind == "overview" %}aria-current="page"{% endif %}>Dashboard general</a>
   {% for item in reports %}<a href="{{ item.url }}" {% if kind == item.key %}aria-current="page"{% endif %}>{{ item.name }}</a>{% endfor %}
+  <a href="{% url 'production_report' %}">Producción por turno</a>
  </nav>
  <form class="card report-filter" method="get" aria-label="Filtros de reporte">
   <input type="hidden" name="report" value="{{ kind }}">

@@ -4,6 +4,7 @@ from django.urls import path
 from apps.erp import views as v
 from apps.erp.reports import reports
 from apps.erp.production_views import production_batch
+from apps.erp.production_report import production_report, production_correct
 from apps.erp.receivable_views import reconcile
 from apps.erp.analytics import analytics, operations_analytics, audit_log
 urlpatterns=[
@@ -26,6 +27,8 @@ urlpatterns=[
     path("datos/cliente/<int:pk>/",v.customer_defaults,name="customer_defaults"),
     path("datos/precio/",v.price,name="price"),
     path("produccion/",production_batch,name="production"),
+    path("produccion/reporte/", production_report, name="production_report"),
+    path("produccion/<int:pk>/corregir/", production_correct, name="production_correct"),
     path("produccion/individual/",v.production,name="production_single"),
     path("plan/",v.plan,name="plan"),
     path("inventario/",v.inventory,name="inventory"),
