@@ -1,4 +1,5 @@
 from collections import Counter
+from .catalog import product_key
 import json
 from django.core.serializers.json import DjangoJSONEncoder
 from django.forms.models import model_to_dict
@@ -138,7 +139,7 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
         subtotal=money(price*row["quantity"])
         vat=money(subtotal*rate/100) if order.includes_vat else Decimal(0)
         line=OrderItem(order=order,product=p,product_code=prior.product_code if prior else str(p.code),
-            product_name=prior.product_name if prior else p.name,quantity=row["quantity"],packages=row["packages"],
+            product_name=prior.product_name if prior else p.name,quantity=row["quantity"],packages=prior.packages if prior and prior.quantity == row["quantity"] else 0,
             unit_price=price,vat_rate=rate,subtotal=subtotal,vat=vat,total=subtotal+vat)
         line.full_clean(exclude=["order"])
         lines.append(line)
@@ -158,7 +159,40 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
     return order
 
 NEXT={"ORDER":"PRODUCTION","PRODUCTION":"DISPATCH","DISPATCH":"BILLING","BILLING":"INVOICED"}
-BACK={"PRODUCTION":"ORDER","DISPATCH":"PRODUCTION"}
+BACK={target: source for source, target in NEXT.items()}
+
+
+def undo_dispatch(order, user, reason, reserve):
+    dispatch = Dispatch.objects.select_for_update().filter(order=order).first()
+    if not dispatch or not dispatch.actual_date or order.reservations.filter(active=True).exists():
+        raise ValidationError("No hay un despacho efectivo para revertir o ya existen reservas.")
+    # Include original (unversioned) dispatches and every subsequent reversal.
+    prefix = f"dispatch:{order.pk}:"
+    net = Counter()
+    for product_id, quantity in InventoryMovement.objects.filter(
+        reference__startswith=prefix, kind__in=["DISPATCH", "DISPATCH_RETURN"],
+        warehouse__name="Principal"
+    ).values_list("product_id", "quantity"):
+        net[product_id] -= quantity
+    demand = Counter()
+    for item in order.items.all():
+        demand[item.product_id] += item.quantity
+    if not demand or net != demand:
+        raise ValidationError("El despacho no coincide con los movimientos de inventario. Revise el historial.")
+    for product_id, quantity in sorted(demand.items()):
+        balance = lock_balance(product_id)
+        movement(balance, quantity, "DISPATCH_RETURN", user,
+                 f"{prefix}{product_id}:return:{order.version}", reason)
+        if reserve:
+            balance.reserved += quantity
+            balance.save(update_fields=["reserved"])
+            InventoryReservation.objects.create(order=order, product_id=product_id,
+                                                warehouse=balance.warehouse, quantity=quantity)
+    before = snapshot(dispatch)
+    dispatch.actual_date = dispatch.delivered_date = dispatch.delivered_by = None
+    dispatch.save(update_fields=["actual_date", "delivered_date", "delivered_by"])
+    audit(user, "dispatch.reverse", dispatch, {"before": before, "reason": reason})
+
 
 @transaction.atomic
 def transition(order_id,target,user,expected_version,reason=""):
@@ -168,12 +202,14 @@ def transition(order_id,target,user,expected_version,reason=""):
         raise ValidationError("El pedido cambió. Recargue.")
     backwards=BACK.get(previous)==target
     cancel=target=="CANCELLED" and previous in ("ORDER","PRODUCTION","DISPATCH","BILLING")
-    if NEXT.get(previous)!=target and not backwards and not cancel:
+    if not target or (NEXT.get(previous)!=target and not backwards and not cancel):
         raise ValidationError("Transición no permitida.")
     if cancel and Dispatch.objects.filter(order=order, delivered_date__isnull=False).exists():
         raise ValidationError("No se puede anular un pedido con entrega confirmada.")
     if (backwards or cancel) and not reason.strip():
         raise ValidationError("Indique el motivo.")
+    if previous == "BILLING" and (backwards or cancel):
+        undo_dispatch(order, user, reason, reserve=backwards)
     if previous=="PRODUCTION" and target=="DISPATCH":
         demand=Counter()
         for item in order.items.all():
@@ -199,7 +235,7 @@ def transition(order_id,target,user,expected_version,reason=""):
             balance.reserved-=reservation.quantity
             balance.save(update_fields=["reserved"])
             if target=="BILLING":
-                movement(balance,-reservation.quantity,"DISPATCH",user,f"dispatch:{order.pk}:{reservation.product_id}")
+                movement(balance,-reservation.quantity,"DISPATCH",user,f"dispatch:{order.pk}:{reservation.product_id}:out:{order.version}")
             reservation.active=False
             reservation.save(update_fields=["active"])
         if target=="BILLING":
@@ -229,6 +265,16 @@ def save_dispatch(order_id,data,user,expected_version=None):
     allowed=("driver","driver_id_number","phone","plate","tracking_number","notes")
     if order.status=="DISPATCH":
         allowed+=("planned_date","freight_total","freight_thermopor")
+        changes = {}
+        for item in order.items.select_for_update().order_by("pk"):
+            packages = data.get(f"packages_{item.pk}")
+            if packages is not None and packages != item.packages:
+                changes[str(item.pk)] = {"before": item.packages, "after": packages}
+                item.packages = packages
+                item.full_clean()
+                item.save(update_fields=["packages"])
+        if changes:
+            audit(user, "dispatch.packages", obj, changes)
     for k,v in data.items():
         if k in allowed:
             setattr(obj,k,v)
@@ -288,7 +334,7 @@ def stock_plan():
     demand=dict(OrderItem.objects.filter(order__status="PRODUCTION").values("product_id").annotate(n=Sum("quantity")).values_list("product_id","n"))
     balances={x.product_id:x for x in InventoryBalance.objects.filter(warehouse__name="Principal")}
     result=[]
-    for product in Product.objects.order_by("name"):
+    for product in sorted(Product.objects.all(), key=product_key):
         b=balances.get(product.pk)
         physical=b.physical if b else 0
         reserved=b.reserved if b else 0

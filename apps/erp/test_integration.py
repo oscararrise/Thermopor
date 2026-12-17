@@ -253,3 +253,74 @@ class IntegrationTests(TestCase):
         response=self.client.get(reverse("order",args=[order.pk]))
         self.assertNotContains(response, 'id="locked-invoice"')
         self.assertContains(response, 'name="number"')
+
+    def test_numeric_catalog_and_download(self):
+        names = ["Nevera 1 LT", "Nevera 3 LTS", "Nevera 5 LTS", "Nevera 10 LTS",
+                 "Nevera 100 LTS", "Gel 150", "Gel 300", "Gel 500"]
+        for name in reversed(names):
+            Product.objects.create(name=name, list_price=100)
+        url = reverse("master", args=["productos"])
+        response = self.client.get(url)
+        self.assertEqual([item.name for item in response.context["page"]][:8], names)
+        book = load_workbook(BytesIO(self.client.get(url, {"export": "xlsx"}).content))
+        self.assertEqual([cell.value for cell in book.active["A"][1:9]], names)
+        page = self.client.get(reverse("order_new"))
+        choices = page.context["lines"].forms[0].fields["product"].choices
+        self.assertEqual([label for value, label in choices if value][:8], names)
+        self.assertNotContains(page, "lines-0-packages")
+
+    def test_packages_zero_freight_and_remittance(self):
+        order = self.new_order()
+        self.assertEqual(order.items.get().packages, 0)
+        record_production(dict(date=timezone.localdate(), shift=1, product=self.product, quantity=10, notes=""), self.user)
+        order = self.advance(self.advance(order, "PRODUCTION"), "DISPATCH")
+        key = f"packages_{order.items.get().pk}"
+        data = {"version": order.version, "driver": "Transportador prueba", key: 3,
+                "freight_total": "0", "freight_thermopor": "0"}
+        self.client.post(reverse("dispatch", args=[order.pk]), data)
+        order.refresh_from_db()
+        self.assertEqual(order.items.get().packages, 3)
+        self.assertEqual((order.dispatch.freight_total, order.dispatch.freight_thermopor), (0, 0))
+        response = self.client.get(reverse("remittance", args=[order.pk]))
+        for value in ("321-7605507", "316-4821394", "Fecha del pedido", "Transportador prueba", "Excel"):
+            self.assertContains(response, value)
+        self.assertNotContains(response, "5242029")
+        response = self.client.get(reverse("order", args=[order.pk]), {"export": "xlsx"})
+        book = load_workbook(BytesIO(response.content))
+        self.assertEqual(book["Productos"]["B2"].value, 3)
+        self.assertEqual(book["Productos"]["C2"].value, 10)
+
+    def test_reversal_and_repeat_dispatch(self):
+        from .models import InventoryBalance
+        from .services import confirm_delivery
+        from django.core.exceptions import ValidationError
+
+        order = self.invoiced()
+        confirm_delivery(order.pk, timezone.localdate(), self.user, order.version)
+        order.refresh_from_db()
+        order = transition(order.pk, "BILLING", self.user, order.version, "Corregir")
+        self.assertEqual(order.invoice.number, "FV-2-001")
+        self.assertEqual(InventoryBalance.objects.get().physical, 0)
+        url = reverse("change_state", args=[order.pk])
+        data = {"target": "DISPATCH", "version": order.version, "reason": "Mercancía devuelta"}
+        self.client.post(url, data)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "BILLING")
+        self.client.post(url, {**data, "stock_confirmed": "1"})
+        order.refresh_from_db()
+        self.assertEqual(order.status, "DISPATCH")
+        self.assertIsNone(order.dispatch.delivered_date)
+        self.assertIsNone(order.dispatch.actual_date)
+        with self.assertRaises(ValidationError):
+            transition(order.pk, "BILLING", self.user, data["version"])
+        for _ in range(2):
+            balance = InventoryBalance.objects.get()
+            self.assertEqual((balance.physical, balance.reserved), (10, 10))
+            order = self.advance(order, "BILLING")
+            balance.refresh_from_db()
+            self.assertEqual((balance.physical, balance.reserved), (0, 0))
+            order = transition(order.pk, "DISPATCH", self.user, order.version, "Devolución")
+        for state in ("PRODUCTION", "ORDER"):
+            order = transition(order.pk, state, self.user, order.version, "Corregir pedido")
+            balance.refresh_from_db()
+            self.assertEqual((balance.physical, balance.reserved), (10, 0))

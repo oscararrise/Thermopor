@@ -1,4 +1,5 @@
 from django import forms
+from .catalog import ProductChoice, product_key
 import uuid
 from django.forms import formset_factory
 from django.db.models import Q
@@ -80,11 +81,12 @@ class OrderForm(forms.ModelForm):
             self.fields[field].queryset = model.objects.filter(allowed).order_by("name", "pk")
             self.fields[field].error_messages["invalid_choice"] = message
         self.fields["notes"].widget=forms.Textarea(attrs={"rows":2})
-LineForm=model_form(OrderItem,("product","packages","quantity","unit_price"))
+LineForm=forms.modelform_factory(OrderItem, fields=("product","quantity","unit_price"), field_classes={"product": ProductChoice})
 Lines=formset_factory(LineForm,extra=1,min_num=1,validate_min=True,max_num=100,validate_max=True,can_delete=True)
 class ProductionForm(forms.ModelForm):
     class Meta:
         model=ProductionRecord
+        field_classes={"product": ProductChoice}
         fields=("date","shift","product","quantity","notes")
         widgets={"date":forms.DateInput(attrs={"type":"date"},format="%Y-%m-%d")}
 class DispatchForm(forms.ModelForm):
@@ -94,16 +96,34 @@ class DispatchForm(forms.ModelForm):
         widgets={"planned_date":forms.DateInput(attrs={"type":"date"},format="%Y-%m-%d")}
     def __init__(self,*args,late=False,**kwargs):
         super().__init__(*args,**kwargs)
+        if not late:
+            for field in ("freight_total", "freight_thermopor"):
+                self.fields[field].required = False
+                self.fields[field].min_value = 0
+                self.fields[field].widget.attrs["min"] = 0
+            items = self.instance.order.items.all() if self.instance.order_id else []
+            for item in sorted(items, key=product_key):
+                self.fields[f"packages_{item.pk}"] = forms.IntegerField(
+                    label=f"Paquetes · {item.product_name}", min_value=0, max_value=2147483647,
+                    initial=item.packages, required=False)
         if late:
             for field in ("planned_date","freight_total","freight_thermopor"):
                 self.fields[field].disabled=True
+    def clean(self):
+        data = super().clean()
+        for key in ("freight_total", "freight_thermopor"):
+            if key in data and data[key] is None:
+                data[key] = 0
+        return data
+
+
 class InvoiceForm(forms.ModelForm):
     class Meta:
         model=InvoiceReference
         fields=("number","date","notes")
         widgets={"date":forms.DateInput(attrs={"type":"date"},format="%Y-%m-%d")}
 class AdjustmentForm(forms.Form):
-    product=forms.ModelChoiceField(queryset=Product.objects.all())
+    product=ProductChoice(queryset=Product.objects.all())
     quantity=forms.IntegerField(label="Cantidad (+ entrada / - salida)")
     kind=forms.ChoiceField(choices=[("INITIAL","Inicial"),("ADJUSTMENT","Ajuste"),("RETURN","Devolución")])
     reason=forms.CharField(label="Motivo")

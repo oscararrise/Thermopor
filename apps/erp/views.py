@@ -11,7 +11,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from . import forms as f, models as m, services as s
-from .reports import master_export
+from .reports import master_export, order_export
+from .catalog import product_key
 from .operations import ALERTS, alert_filters, delivery_state
 
 MASTER={"clientes":(m.Customer,f.CustomerForm,"Clientes"),"productos":(m.Product,f.ProductForm,"Productos"),"vendedores":(m.Seller,f.SellerForm,"Vendedores"),"ciudades":(m.City,f.CityForm,"Ciudades"),"direcciones":(m.DeliveryAddress,f.AddressForm,"Direcciones")}
@@ -99,6 +100,8 @@ def master(request,kind,pk=None):
     active=request.GET.get("active","")
     if active in ("1","0"):
         qs=qs.filter(active=active=="1")
+    if kind == "productos":
+        qs = sorted(qs, key=product_key)
     return render(request,"master.html",{"title":title,"kind":kind,"page":Paginator(qs,25).get_page(request.GET.get("page")),"q":q,"active":active,"counts":counts})
 
 @login_required
@@ -127,11 +130,14 @@ def orders(request):
 @login_required
 def order(request,pk=None):
     obj=get_object_or_404(m.Order,pk=pk) if pk else None
+    items = sorted(obj.items.all(), key=product_key) if obj else []
+    if obj and request.method == "GET" and request.GET.get("export") == "xlsx":
+        return order_export(obj, items)
     editable=not obj or obj.status in ("ORDER","PRODUCTION")
     form=lines=None
     if editable:
         form=f.translate(f.OrderForm(request.POST if request.method=="POST" else None,instance=obj))
-        initial=list(obj.items.values("product","packages","quantity","unit_price")) if obj else []
+        initial=[dict(product=i.product_id, quantity=i.quantity, unit_price=i.unit_price) for i in items]
         lines=f.Lines(request.POST if request.method=="POST" else None,initial=initial,prefix="lines")
         for line in lines:
             f.translate(line)
@@ -153,12 +159,16 @@ def order(request,pk=None):
     if obj and obj.status=="BILLING":
         invoice_form=f.translate(f.InvoiceForm(instance=m.InvoiceReference.objects.filter(order=obj).first()))
     labels=dict(m.STATUS_CHOICES)
-    return render(request,"order.html",{"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj else None,"cancel":obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
+    return render(request,"order.html",{"items":items,"back_label":labels.get(s.BACK.get(obj.status)) if obj else None,"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj else None,"cancel":obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
 
 @login_required
 @require_POST
 def change_state(request,pk):
-    get_object_or_404(m.Order,pk=pk)
+    order = get_object_or_404(m.Order,pk=pk)
+    if (order.status == "BILLING" and request.POST.get("target") in ("DISPATCH", "CANCELLED")
+            and not request.POST.get("stock_confirmed")):
+        messages.error(request, "Confirma que toda la mercancía está en bodega antes de reintegrarla.")
+        return redirect("order", pk=pk)
     try:
         s.transition(pk,request.POST.get("target"),request.user,int(request.POST.get("version","-1")),request.POST.get("reason",""))
         messages.success(request,"Estado actualizado.")
@@ -265,4 +275,4 @@ def inventory(request):
 @login_required
 def remittance(request,pk):
     obj=get_object_or_404(m.Order,pk=pk,status__in=["DISPATCH","BILLING","INVOICED"])
-    return render(request,"remittance_cash.html" if obj.remittance_mode=="CASH" else "remittance_branded.html",{"order":obj})
+    return render(request,"remittance_cash.html" if obj.remittance_mode=="CASH" else "remittance_branded.html",{"order":obj,"items":sorted(obj.items.all(), key=product_key)})

@@ -12,6 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import models as m
+from .catalog import product_key
 from . import services as s
 from .operations import delivery_state
 from .templatetags.erp_format import report_value, grouped, cop
@@ -318,7 +319,10 @@ def master_export(kind, title, records):
     sheet = workbook.active
     sheet.title = title
     sheet.append((*headers, "Estado"))
-    for row, item in enumerate(records.iterator(chunk_size=1000), start=2):
+    entries = records.iterator(chunk_size=1000)
+    if kind == "productos":
+        entries = sorted(entries, key=product_key)
+    for row, item in enumerate(entries, start=2):
         for col, value in enumerate((*values(item), "Activo" if item.active else "Inactivo"), start=1):
             cell = sheet.cell(row, col)
             if isinstance(value, str):
@@ -334,6 +338,47 @@ def master_export(kind, title, records):
     buffer = BytesIO()
     workbook.save(buffer)
     response = export_response(buffer.getvalue(), kind)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+def order_export(order, items):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Productos"
+    headers = ["Producto", "Paquetes", "Cantidad", "Valor unitario (COP)", "IVA (%)",
+               "Antes de IVA (COP)", "IVA (COP)", "Total (COP)"]
+    rows = [(x.product_name, x.packages, x.quantity, x.unit_price,
+             x.vat_rate / 100 if order.includes_vat else Decimal(0),
+             x.subtotal, x.vat, x.total) for x in items]
+    write_rows(sheet, headers, rows)
+    sheet.column_dimensions["A"].width = 48
+    for cell in sheet["E"][1:]:
+        cell.number_format = "0.00%"
+    sheet.append(["Total", sum(i.packages for i in items), sum(i.quantity for i in items),
+                  None, None, order.subtotal, order.vat, order.total])
+    for cell in sheet[sheet.max_row]:
+        cell.font = Font(bold=True)
+        if cell.column >= 6:
+            cell.number_format = '"$" #,##0.00'
+    details = book.create_sheet("Pedido")
+    fields = [("Pedido", str(order.number)), ("Fecha del pedido", timezone.template_localtime(order.created_at).strftime("%d/%m/%Y")),
+              ("Estado", order.get_status_display()), ("Cliente", order.customer_name),
+              ("NIT", order.customer_identification), ("Dirección", order.delivery_address),
+              ("Ciudad", str(order.delivery_city)), ("Contacto", order.contact), ("Teléfono", order.phone),
+              ("OC", order.purchase_order), ("Observaciones", order.notes)]
+    dispatch = getattr(order, "dispatch", None)
+    if dispatch and order.status in ("DISPATCH", "BILLING", "INVOICED"):
+        fields.extend([("Transportador", dispatch.driver), ("Celular", dispatch.phone),
+                       ("Placa", dispatch.plate), ("Guía", dispatch.tracking_number),
+                       ("Flete total (COP)", dispatch.freight_total),
+                       ("Flete Thermopor (COP)", dispatch.freight_thermopor)])
+    write_rows(details, ["Campo", "Valor"], fields)
+    details.column_dimensions["A"].width = 30
+    details.column_dimensions["B"].width = 55
+    buffer = BytesIO()
+    book.save(buffer)
+    response = export_response(buffer.getvalue(), f"pedido-{order.number}")
     response["Cache-Control"] = "private, no-store"
     return response
 
