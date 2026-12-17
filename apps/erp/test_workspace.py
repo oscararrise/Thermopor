@@ -26,3 +26,49 @@ class WorkspaceTest(TestCase):
     def test_all_directories(self):
         for kind in ("clientes", "productos", "vendedores", "ciudades", "direcciones"):
             self.assertEqual(self.client.get(reverse("master", args=[kind])).status_code, 200)
+
+    def test_master_navigation(self):
+        html = self.client.get(reverse("master", args=["clientes"])).content.decode()
+        sidebar = html.split('<aside id="app-sidebar"', 1)[1].split("</aside>", 1)[0]
+        for kind in ("clientes", "productos", "vendedores", "ciudades", "direcciones"):
+            href = 'href="{}"'.format(reverse("master", args=[kind]))
+            self.assertIn(href, sidebar)
+            self.assertEqual(html.count(href), 1)
+
+    def test_seller_create_edit_and_assign(self):
+        url = reverse("master", args=["vendedores"])
+        self.assertContains(self.client.get(url), "Nuevo vendedor")
+        self.assertRedirects(self.client.post(url, {"name": "Ana Ruiz", "active": "on"}), url)
+        seller = Seller.objects.get(name="Ana Ruiz")
+        edit = reverse("master_edit", args=["vendedores", seller.pk])
+        self.assertRedirects(self.client.post(edit, {"name": "Ana Pérez", "active": "on"}), url)
+        customers = reverse("master", args=["clientes"])
+        self.assertContains(self.client.get(customers, {"new": 1}), "Ana Pérez")
+        data = {"identification": "900.123-4", "name": "Prueba", "city": City.objects.get().pk,
+                "seller": seller.pk, "address": "Calle 1", "active": "on"}
+        self.assertRedirects(self.client.post(customers, data), customers)
+        self.assertEqual(Customer.objects.get(identification="900.123-4").seller_id, seller.pk)
+        data["identification"] = "9001234"
+        self.assertContains(self.client.post(customers, data), "Ya existe un cliente")
+        self.assertEqual(Customer.objects.filter(seller=seller).count(), 1)
+
+    def test_master_duplicates(self):
+        customer = Customer.objects.first()
+        address = {"customer": customer.pk, "city": customer.city_id, "address": "Calle 1"}
+        for kind, data, field in (
+            ("productos", {"name": "Panel A", "list_price": "100", "vat_rate": "19"}, "name"),
+            ("vendedores", {"name": "Ana Ruiz"}, "name"),
+            ("ciudades", {"name": "Santa Marta", "department": "Magdalena"}, "name"),
+            ("direcciones", address, "address"),
+        ):
+            with self.subTest(kind=kind):
+                url = reverse("master", args=[kind])
+                self.assertRedirects(self.client.post(url, data), url)
+                duplicate = {**data, field: data[field].upper().replace(" ", "  ")}
+                self.assertContains(self.client.post(url, duplicate), "Ya existe")
+        other = Customer.objects.exclude(pk=customer.pk).get()
+        self.assertRedirects(self.client.post(url, {**address, "customer": other.pk}), url)
+        seller = Seller.objects.get(name="Ana Ruiz")
+        edit = reverse("master_edit", args=["vendedores", seller.pk])
+        self.assertRedirects(self.client.post(edit, {"name": seller.name}), reverse("master", args=["vendedores"]))
+        self.assertContains(self.client.post(edit, {"name": "Equipo demo"}), "Ya existe")

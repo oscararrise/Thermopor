@@ -3,7 +3,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Count, Sum, Q
 from django.http import JsonResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -52,10 +52,15 @@ def dashboard(request):
         "shortages":sum(x["pending"]>0 for x in plan),"units_pending":sum(x["pending"] for x in plan)})
 
 @login_required
+@transaction.atomic
 def master(request,kind,pk=None):
     if kind not in MASTER:
         raise Http404
     model,cls,title=MASTER[kind]
+    # Serialize submissions to each directory until validation and save finish.
+    if request.method == "POST" and connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ["erp.master." + kind])
     if pk is not None or request.GET.get("new") or request.method=="POST":
         instance=get_object_or_404(model,pk=pk) if pk else None
         form=f.translate(cls(request.POST if request.method=="POST" else None,instance=instance))

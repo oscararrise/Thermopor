@@ -5,7 +5,41 @@ from .models import Customer, City, Seller, Product, Order, OrderItem, Productio
 
 def model_form(model, fields):
     return forms.modelform_factory(model, fields=fields)
-class CustomerForm(forms.ModelForm):
+
+class MasterForm(forms.ModelForm):
+    # Include inactive records. Compare only within the relevant directory.
+    def clean(self):
+        data = super().clean()
+        model = self._meta.model
+        keys, message = {
+            Customer: (("identification",), "Ya existe un cliente con este NIT o cédula."),
+            Seller: (("name",), "Ya existe un vendedor con este nombre."),
+            Product: (("name",), "Ya existe un producto con este nombre."),
+            City: (("name", "department"), "Ya existe la ciudad con ese departamento."),
+            DeliveryAddress: (("address",), "Ya existe esta dirección para el cliente en esa ciudad."),
+        }[model]
+        if not all(data.get(key) for key in keys):
+            return data
+        records = model.objects.exclude(pk=self.instance.pk)
+        if model is DeliveryAddress:
+            if not data.get("customer") or not data.get("city"):
+                return data
+            records = records.filter(customer=data["customer"], city=data["city"])
+
+        def normalized(values):
+            if model is Customer:
+                return "".join(values[0].split()).replace(".", "").replace("-", "").casefold()
+            return tuple(" ".join(value.split()).casefold() for value in values)
+
+        target = normalized([data[key] for key in keys])
+        if not target:
+            self.add_error(keys[0], "Ingresa un NIT o cédula válido.")
+        elif any(normalized(row) == target for row in records.values_list(*keys).iterator()):
+            self.add_error(keys[0], message)
+        return data
+
+
+class CustomerForm(MasterForm):
     class Meta:
         model=Customer
         fields=("identification","name","address","city","phone","contact","seller","active")
@@ -13,20 +47,13 @@ class CustomerForm(forms.ModelForm):
         super().__init__(*args,**kwargs)
         if self.instance.pk:
             self.fields["identification"].disabled=True
-ProductForm=model_form(Product,("name","list_price","vat_rate","active"))
-SellerForm=model_form(Seller,("name","user","active"))
-class CityForm(forms.ModelForm):
+ProductForm=forms.modelform_factory(Product,form=MasterForm,fields=("name","list_price","vat_rate","active"))
+SellerForm=forms.modelform_factory(Seller,form=MasterForm,fields=("name","user","active"))
+class CityForm(MasterForm):
     class Meta:
         model=City
         fields=("name","department","active")
-    def clean(self):
-        data=super().clean()
-        name=data.get("name","").strip()
-        department=data.get("department","").strip()
-        if name and department and City.objects.filter(name__iexact=name,department__iexact=department).exclude(pk=self.instance.pk).exists():
-            raise forms.ValidationError("Ya existe la ciudad con ese departamento.")
-        return data
-AddressForm=model_form(DeliveryAddress,("customer","address","city","phone","contact","active"))
+AddressForm=forms.modelform_factory(DeliveryAddress,form=MasterForm,fields=("customer","address","city","phone","contact","active"))
 class OrderForm(forms.ModelForm):
     version=forms.IntegerField(required=False,widget=forms.HiddenInput)
     request_key=forms.UUIDField(required=False,widget=forms.HiddenInput)
