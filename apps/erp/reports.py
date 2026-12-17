@@ -12,7 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import models as m
-from .catalog import product_key
+from .catalog import ProductChoice, product_key
 from . import services as s
 from .operations import delivery_state
 from .templatetags.erp_format import report_value, grouped, cop
@@ -28,7 +28,7 @@ class Filter(forms.Form):
     ])
     customer=forms.ModelChoiceField(queryset=m.Customer.objects.order_by("name"),required=False,label="Cliente")
     seller=forms.ModelChoiceField(queryset=m.Seller.objects.order_by("name"),required=False,label="Vendedor")
-    product=forms.ModelChoiceField(queryset=m.Product.objects.order_by("name"),required=False,label="Producto")
+    product=ProductChoice(queryset=m.Product.objects.all(),required=False,label="Producto")
     city=forms.ModelChoiceField(queryset=m.City.objects.order_by("name"),required=False,label="Ciudad")
     state=forms.ChoiceField(choices=[("","Todos")]+m.STATUS_CHOICES,required=False,label="Estado")
     mode=forms.ChoiceField(choices=[("","Todas"),("BRANDED","Membrete"),("CASH","CONTADO")],required=False,label="Modalidad")
@@ -338,6 +338,46 @@ def master_export(kind, title, records):
     buffer = BytesIO()
     workbook.save(buffer)
     response = export_response(buffer.getvalue(), kind)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+def stock_export(rows, title, slug):
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    generated = timezone.localtime()
+    book = Workbook()
+    sheet = book.active
+    sheet.title = title
+    sheet.merge_cells("A1:F1")
+    sheet["A1"] = title
+    sheet["A1"].font = Font(bold=True, size=15, color="0D2544")
+    sheet.row_dimensions[1].height = 26
+    sheet.merge_cells("A2:F2")
+    sheet["A2"] = generated.strftime("Generado el %d/%m/%Y a las %H:%M %Z")
+    sheet["A2"].font = Font(italic=True, color="475569")
+    sheet.append(["Producto", "Requerido", "Físico", "Reservado", "Disponible", "Pendiente producir"])
+    for cell, width in zip(sheet[3], (48, 16, 16, 16, 16, 24)):
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="155BA3")
+        cell.alignment = Alignment(vertical="center")
+        sheet.column_dimensions[cell.column_letter].width = width
+    sheet.row_dimensions[3].height = 25
+    fields = ("required", "physical", "reserved", "available", "pending")
+    for index, row in enumerate(rows, start=4):
+        name = sheet.cell(index, 1)
+        name.value = ILLEGAL_CHARACTERS_RE.sub("", row["product"].name)
+        name.data_type = "s"
+        for col, field in enumerate(fields, start=2):
+            cell = sheet.cell(index, col, row[field])
+            cell.number_format = "#,##0"
+            if field == "pending" and row[field] > 0:
+                cell.font = Font(color="B42318", bold=True)
+    sheet.freeze_panes = "B4"
+    sheet.auto_filter.ref = f"A3:F{sheet.max_row}"
+    buffer = BytesIO()
+    book.save(buffer)
+    response = export_response(buffer.getvalue(), f"{slug}-{generated:%Y-%m-%d}")
     response["Cache-Control"] = "private, no-store"
     return response
 

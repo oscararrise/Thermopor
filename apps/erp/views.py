@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from . import forms as f, models as m, services as s
-from .reports import master_export, order_export
+from .reports import master_export, order_export, stock_export
 from .catalog import product_key
 from .operations import ALERTS, alert_filters, delivery_state
 
@@ -266,12 +266,24 @@ def adjust(request):
             show_error(request,error)
     return render(request,"form.html",{"title":"Movimiento de inventario","form":form,"back":reverse("inventory")})
 
+def _stock_page(request, inventory):
+    title = "Inventario" if inventory else "Plan de producción"
+    rows = s.stock_plan()
+    if request.GET.get("export") == "xlsx":
+        return stock_export(rows, title, "inventario" if inventory else "plan-produccion")
+    return render(request, "stock.html", {"title": title, "rows": rows, "inventory": inventory})
+
+
 @login_required
 def plan(request):
-    return render(request,"stock.html",{"title":"Plan de producción","rows":s.stock_plan()})
+    return _stock_page(request, inventory=False)
+
+
 @login_required
 def inventory(request):
-    return render(request,"stock.html",{"title":"Inventario","rows":s.stock_plan(),"inventory":True})
+    return _stock_page(request, inventory=True)
+
+
 @login_required
 def remittance(request,pk):
     obj=get_object_or_404(m.Order,pk=pk,status__in=["DISPATCH","BILLING","INVOICED"])

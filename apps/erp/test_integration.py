@@ -256,17 +256,18 @@ class IntegrationTests(TestCase):
 
     def test_numeric_catalog_and_download(self):
         names = ["Nevera 1 LT", "Nevera 3 LTS", "Nevera 5 LTS", "Nevera 10 LTS",
-                 "Nevera 100 LTS", "Gel 150", "Gel 300", "Gel 500"]
+                 "Nevera 100 LTS", "DEMO-TP26 Thermogel 150 g", "Thermogel 250 g",
+                 "Gel 300", "Thermogel 500 G", "Thermogel 1 kg"]
         for name in reversed(names):
             Product.objects.create(name=name, list_price=100)
         url = reverse("master", args=["productos"])
         response = self.client.get(url)
-        self.assertEqual([item.name for item in response.context["page"]][:8], names)
+        self.assertEqual([item.name for item in response.context["page"]][:len(names)], names)
         book = load_workbook(BytesIO(self.client.get(url, {"export": "xlsx"}).content))
-        self.assertEqual([cell.value for cell in book.active["A"][1:9]], names)
+        self.assertEqual([cell.value for cell in book.active["A"][1:1 + len(names)]], names)
         page = self.client.get(reverse("order_new"))
         choices = page.context["lines"].forms[0].fields["product"].choices
-        self.assertEqual([label for value, label in choices if value][:8], names)
+        self.assertEqual([label for value, label in choices if value][:len(names)], names)
         self.assertNotContains(page, "lines-0-packages")
 
     def test_packages_zero_freight_and_remittance(self):
@@ -324,3 +325,36 @@ class IntegrationTests(TestCase):
             order = transition(order.pk, state, self.user, order.version, "Corregir pedido")
             balance.refresh_from_db()
             self.assertEqual((balance.physical, balance.reserved), (10, 0))
+
+    def test_plan_and_inventory_excel(self):
+        for name in ("Thermogel 1 kg", "Thermogel 500 g", "Nevera 10 litros", "Nevera 3 LT", "=2+2"):
+            Product.objects.create(name=name, list_price=100)
+        record_production(dict(date=timezone.localdate(), shift=1, product=self.product,
+                               quantity=6, notes=""), self.user)
+        self.advance(self.new_order(), "PRODUCTION")
+        for route, slug in (("plan", "plan-produccion"), ("inventory", "inventario")):
+            with self.subTest(route=route):
+                url = reverse(route)
+                page = self.client.get(url)
+                self.assertContains(page, 'href="?export=xlsx"')
+                rows = page.context["rows"]
+                response = self.client.get(url, {"export": "xlsx"})
+                self.assertIn(f"thermopor-{slug}-", response["Content-Disposition"])
+                sheet = load_workbook(BytesIO(response.content)).active
+                self.assertEqual(sheet.title, page.context["title"])
+                self.assertIn("Generado el", sheet["A2"].value)
+                self.assertEqual(sheet.freeze_panes, "B4")
+                self.assertEqual(sheet.auto_filter.ref, f"A3:F{3 + len(rows)}")
+                self.assertEqual([cell.value for cell in sheet["A"][3:7]],
+                                 ["Nevera 3 LT", "Nevera 10 litros", "Thermogel 500 g", "Thermogel 1 kg"])
+                for index, row in enumerate(rows, 4):
+                    self.assertEqual(sheet.cell(index, 1).data_type, "s")
+                    self.assertEqual([cell.value for cell in sheet[index]], [
+                        row["product"].name, row["required"], row["physical"],
+                        row["reserved"], row["available"], row["pending"]])
+                    self.assertEqual(sheet.cell(index, 2).number_format, "#,##0")
+                    if row["product"] == self.product:
+                        self.assertEqual(sheet.cell(index, 6).value, 4)
+        self.client.logout()
+        for route in ("plan", "inventory"):
+            self.assertEqual(self.client.get(reverse(route), {"export": "xlsx"}).status_code, 302)

@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db.models import Sum
+from django.db.models import Case, Sum, When
 from django.db.models.functions import TruncMonth, TruncYear
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -13,7 +13,7 @@ from django.views.decorators.http import require_http_methods
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
-from .catalog import ProductChoice
+from .catalog import ProductChoice, product_key
 from .models import AuditLog, Product, ProductionRecord
 from .reports import export_response, format_sheet
 from .services import correct_production
@@ -72,6 +72,15 @@ def period_label(row, group):
     return row["date"].strftime("%d/%m/%Y")
 
 
+def ordered_detail(records):
+    # Apply the same product order before pagination and within each shift in Excel.
+    products = sorted(Product.objects.only("name"), key=product_key)
+    if len(products) < 2:
+        return records
+    rank = Case(*(When(product_id=p.pk, then=i) for i, p in enumerate(products)), default=len(products))
+    return records.order_by("-date", "shift", rank, "pk")
+
+
 def download(records, group, total):
     book = Workbook()
     for index, (key, label) in enumerate(GROUPS):
@@ -87,7 +96,7 @@ def download(records, group, total):
     book.active = [key for key, _ in GROUPS].index(group)
     detail = book.create_sheet("Detalle")
     detail.append(["Fecha", "Turno", "Producto", "Unidades", "Registrado por", "Observaciones"])
-    for index, item in enumerate(records.iterator(chunk_size=1000), 2):
+    for index, item in enumerate(ordered_detail(records).iterator(chunk_size=1000), 2):
         detail.append([item.date, item.shift, None, item.quantity])
         detail.cell(index, 1).number_format = "dd/mm/yyyy"
         for col, value in [(3, item.product.name), (5, str(item.user)), (6, item.notes)]:
@@ -116,7 +125,7 @@ def production_report(request):
             if filters.get(key):
                 query["date__" + key] = filters[key]
         records = ProductionRecord.objects.filter(**query).select_related("product", "user").order_by(
-            "-date", "shift", "product__name", "pk"
+            "-date", "shift", "pk"
         )
         total = records.aggregate(total=Sum("quantity"))["total"] or 0
         if request.GET.get("export") == "xlsx":
@@ -125,7 +134,7 @@ def production_report(request):
         for row in summary:
             row["label"] = period_label(row, group)
         context.update(total=total, group=group, summary=summary,
-                       page=Paginator(records, 25).get_page(request.GET.get("page")))
+                       page=Paginator(ordered_detail(records), 25).get_page(request.GET.get("page")))
     return render(request, "production_report.html", context)
 
 
