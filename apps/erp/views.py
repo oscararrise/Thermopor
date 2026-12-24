@@ -172,14 +172,16 @@ def order(request,pk=None):
     if pk:
         scope = {"seller": agent} if agent else {}
         obj = get_object_or_404(m.Order, pk=pk, **scope)
+    items = sorted(obj.items.all(), key=product_key) if obj else []
+    summary = {"items": items, "units": sum(i.quantity for i in items),
+               "packages": sum(i.packages for i in items)}
     if agent and obj:
         editing = request.GET.get("editar") == "1" and obj.status == "ORDER"
         if "export" in request.GET or (request.method != "GET" and not editing):
             raise PermissionDenied
         if not editing:
             return render(request, "seller_detail.html", {
-                "order": obj, "items": sorted(obj.items.all(), key=product_key)})
-    items = sorted(obj.items.all(), key=product_key) if obj else []
+                "order": obj, **summary})
     if obj and request.method == "GET" and request.GET.get("export") == "xlsx":
         return order_export(obj, items)
     editable=not obj or obj.status in ("ORDER","PRODUCTION")
@@ -206,9 +208,12 @@ def order(request,pk=None):
                 show_error(request,error)
     elif request.method=="POST":
         messages.error(request,"Información comercial bloqueada.")
+    if obj and editable and request.method == "POST":
+        # ModelForm validation can overwrite the instance with unsaved values.
+        obj = get_object_or_404(m.Order, pk=pk, **scope)
     if agent and obj:
         return render(request, "order.html", {"order": obj, "form": form, "lines": lines,
-                                               "items": items, "states": m.STATUS_CHOICES})
+                                               **summary, "states": m.STATUS_CHOICES})
     dispatch_form=invoice_form=delivery_form=None
     dispatch_obj=getattr(obj,"dispatch",None)
     if dispatch_obj and obj.status in ("DISPATCH","BILLING","INVOICED"):
@@ -220,7 +225,7 @@ def order(request,pk=None):
     can_close = (obj and obj.status == "BILLING" and request.rights.get("invoice_state")
                  and hasattr(obj, "invoice"))
     labels=dict(m.STATUS_CHOICES)
-    return render(request,"order.html",{"items":items,"back_label":labels.get(s.BACK.get(obj.status)) if obj else None,"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj and (obj.status != "BILLING" or invoice_form or can_close) else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj and (obj.status != "INVOICED" or request.rights.get("invoice_state")) else None,"cancel":request.rights.get("cancel") and obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
+    return render(request,"order.html",{**summary,"back_label":labels.get(s.BACK.get(obj.status)) if obj else None,"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj and (obj.status != "BILLING" or invoice_form or can_close) else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj and (obj.status != "INVOICED" or request.rights.get("invoice_state")) else None,"cancel":request.rights.get("cancel") and obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
 
 @login_required
 @require_POST

@@ -166,6 +166,9 @@ class BrowserTest(StaticLiveServerTestCase):
         order = Order.objects.create(number=1, customer=customer, customer_name=customer.name,
             customer_identification="444", delivery_address="Calle 1", delivery_city=city,
             seller=seller, created_by=user, updated_by=user)
+        product = Product.objects.create(name="Caja móvil", list_price=100, vat_rate=19)
+        OrderItem.objects.create(order=order, product=product, product_name=product.name,
+            product_code=str(product.code), quantity=1, unit_price=100, subtotal=100, vat=19, total=119)
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
             page = browser.new_page(viewport={"width": 390, "height": 844})
@@ -183,6 +186,9 @@ class BrowserTest(StaticLiveServerTestCase):
             page.goto(self.live_server_url + reverse("order_new"))
             self.assertTrue(page.locator("#id_seller").is_disabled())
             page.goto(self.live_server_url + reverse("order", args=[order.pk]))
+            page.get_by_role("heading", name="Productos solicitados").wait_for()
+            self.assertTrue(page.locator(".order-summary tbody").get_by_text("Caja móvil").is_visible())
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             page.get_by_role("link", name="Editar pedido").click()
             self.assertTrue(page.locator("#id_seller").is_disabled())
             self.assertTrue(page.get_by_role("button", name="Guardar cambios").is_visible())

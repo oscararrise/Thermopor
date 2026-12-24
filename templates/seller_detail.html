@@ -1,8 +1,5 @@
 {% extends "base.html" %}{% load erp_format %}{% block content %}
 <div class="heading"><h1>Pedido #{{ order.number }}</h1><a href="{% url 'orders' %}">Mis pedidos</a></div>
-<section class="card"><span class="pill" data-state="{{ order.status }}">{{ order.get_status_display }}</span>
-<h2>{{ order.customer_name }}</h2><p>{{ order.created_at|date:"d/m/Y" }} · {{ order.delivery_city }}</p>
-{% for item in items %}<p>{{ item.product_name }} · {{ item.quantity }} unidades · {{ item.total|cop }}</p>{% endfor %}
-<strong>Total {{ order.total|cop }}</strong></section>
+{% include "components/order_summary.html" with seller_view=True %}
 {% if order.status == "ORDER" %}<a class="button" href="?editar=1">Editar pedido</a>
 {% else %}<p>Solo puedes editar mientras el estado sea Pedido.</p>{% endif %}{% endblock %}

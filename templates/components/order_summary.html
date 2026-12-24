@@ -1,0 +1,75 @@
+{% load erp_format %}
+<style>
+.order-summary{container-type:inline-size;min-width:0}
+.order-summary .summary-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.order-summary h2,.order-summary p{margin:0}
+.order-summary .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 22px;margin:16px 0}
+.order-summary dt{font-size:12px;color:var(--muted);font-weight:600}
+.order-summary dd{margin:3px 0 0;overflow-wrap:anywhere}
+.order-summary .notes{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 14px}
+.order-summary .item-title{padding:14px 0 10px;border-top:1px solid var(--border)}
+.order-summary .item-title span{color:var(--muted);font-size:13px}
+.order-summary .table-wrap table{width:100%;font-variant-numeric:tabular-nums}
+.order-summary .table-wrap :is(th,td){text-align:right;white-space:nowrap;padding:12px 10px}
+.order-summary .table-wrap :is(th,td):first-child{text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:150px}
+.order-summary .amounts{width:min(100%,370px);margin:14px 0 0 auto}
+.order-summary .amounts div{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 0}
+.order-summary .amounts dd{font-variant-numeric:tabular-nums;text-align:right;margin:0}
+.order-summary .amounts div:last-child{border-top:1px solid var(--border);padding-top:10px;margin-top:4px}
+.order-summary .amounts div:last-child :is(dt,dd){color:#155ba3;font-weight:700;font-size:17px}
+@container(max-width:850px){
+ .order-summary .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .order-summary .table-wrap :is(table,tbody,tr){display:block;min-width:0}
+ .order-summary .table-wrap thead{display:none}
+ .order-summary .table-wrap tr{border-top:1px solid var(--border);padding:8px 0}
+ .order-summary .table-wrap td,.order-summary .table-wrap td:first-child{display:flex;justify-content:space-between;gap:10px;white-space:normal;border:0;padding:5px 0;min-width:0;overflow-wrap:anywhere}
+ .order-summary .table-wrap td[data-label]::before{content:attr(data-label);color:var(--muted);text-align:left}
+}
+@container(max-width:440px){.order-summary .facts{grid-template-columns:1fr;gap:9px}}
+</style>
+<section class="card order-summary" aria-label="Detalle del pedido">
+  <div class="summary-head">
+    <h2>{{ order.customer_name }}</h2>
+    {% if seller_view %}<span class="pill" data-state="{{ order.status }}">{{ order.get_status_display }}</span>
+    {% elif form %}<span class="record-sub">Última versión guardada</span>{% endif %}
+  </div>
+  <dl class="facts">
+    <div><dt>NIT / Identificación</dt><dd>{{ order.customer_identification }}</dd></div>
+    <div><dt>Orden de compra</dt><dd>{{ order.purchase_order|default:"—" }}</dd></div>
+    <div><dt>Vendedor</dt><dd>{{ order.seller }}</dd></div>
+    <div><dt>Dirección de entrega</dt><dd>{{ order.delivery_address }}</dd></div>
+    <div><dt>Ciudad</dt><dd>{{ order.delivery_city }}</dd></div>
+    <div><dt>Contacto y teléfono</dt><dd>{{ order.contact|default:"—" }} · {{ order.phone|default:"—" }}</dd></div>
+    {% if seller_view %}<div><dt>Fecha del pedido</dt><dd>{{ order.created_at|date:"d/m/Y" }}</dd></div>{% endif %}
+    <div><dt>Formato de remisión</dt><dd>{{ order.get_remittance_mode_display }}</dd></div>
+    <div><dt>Tratamiento del pedido</dt><dd>{{ order.includes_vat|yesno:"Con IVA,Sin IVA" }}</dd></div>
+  </dl>
+  {% if order.notes %}<p class="notes"><strong>Observaciones</strong> · {{ order.notes }}</p>{% endif %}
+  <div class="summary-head item-title">
+    <h2>Productos solicitados</h2>
+    <span>{{ items|length }} referencia{{ items|length|pluralize:"s" }} · {{ units|grouped }} unidad{{ units|pluralize:"es" }} · {{ packages|grouped }} paquete{{ packages|pluralize:"s" }}</span>
+  </div>
+  <div class="table-wrap">
+    <table aria-label="Productos solicitados">
+      <thead><tr><th>Producto</th><th>Cantidad</th><th>Paquetes</th><th>Precio unitario</th><th>Antes de IVA</th><th>IVA</th><th>Total</th></tr></thead>
+      <tbody>
+      {% for line in items %}
+        <tr>
+          <td><strong>{{ line.product_name }}</strong></td>
+          <td data-label="Cantidad">{{ line.quantity|grouped }}</td>
+          <td data-label="Paquetes">{{ line.packages|grouped }}</td>
+          <td data-label="Precio unitario">{{ line.unit_price|cop }}</td>
+          <td data-label="Antes de IVA">{{ line.subtotal|cop }}</td>
+          <td data-label="IVA">{% if order.includes_vat %}{{ line.vat_rate|grouped }}% · {{ line.vat|cop }}{% else %}Sin IVA{% endif %}</td>
+          <td data-label="Total"><strong>{{ line.total|cop }}</strong></td>
+        </tr>
+      {% empty %}<tr><td colspan="7">Este pedido no tiene productos registrados.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <dl class="amounts">
+    <div><dt>Subtotal antes de IVA</dt><dd>{{ order.subtotal|cop }}</dd></div>
+    <div><dt>IVA</dt><dd>{{ order.vat|cop }}</dd></div>
+    <div><dt>Total del pedido (COP)</dt><dd>{{ order.total|cop }}</dd></div>
+  </dl>
+</section>

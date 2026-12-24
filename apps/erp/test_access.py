@@ -51,6 +51,31 @@ class AccessTests(TestCase):
             self.assertEqual(ids, [self.order.pk] if state == "ORDER" else [])
         self.assertEqual(self.client.get(reverse("orders")).context["page"].paginator.count, 2)
 
+    def test_order_summary_all_roles(self):
+        extra = m.Product.objects.create(name="Caja adicional", list_price=50, vat_rate=19)
+        order = s.save_order(dict(self.data, purchase_order="OC-235", notes="Entregar en recepción"),
+            [self.row, dict(self.row, product=extra, quantity=3, unit_price=Decimal(50))], self.users[SALES])
+        url = reverse("order", args=[order.pk])
+        for role in ROLES:
+            self.login(role)
+            for status, _ in m.STATUS_CHOICES:
+                with self.subTest(role=role, status=status):
+                    m.Order.objects.filter(pk=order.pk).update(status=status)
+                    page = self.client.get(url)
+                    self.assertContains(page, 'aria-label="Detalle del pedido"', count=1)
+                    self.assertContains(page, "OC-235")
+                    self.assertContains(page, "Entregar en recepción")
+                    self.assertContains(page, "2 referencias · 5 unidades")
+                    self.assertContains(page, "<strong>Caja adicional</strong>")
+                    self.assertContains(page, "<strong>Panel</strong>")
+                    self.assertContains(page, "$ 416,50")
+        self.login(SELLER)
+        free = s.save_order(dict(self.data, includes_vat=False), [self.row], self.users[SALES])
+        page = self.client.get(reverse("order", args=[free.pk]))
+        self.assertContains(page, "Sin IVA")
+        self.assertNotContains(page, "19%")
+        self.assertContains(page, "Total del pedido (COP)</dt><dd>$ 200,00")
+
     def test_scope(self):
         self.login(SELLER)
         for name in ("dashboard", "orders", "order_new"):
