@@ -40,12 +40,21 @@ class MasterForm(forms.ModelForm):
         return data
 
 
+def assignable_sellers(current_id=None):
+    from .access import SELLER
+    allowed = Q(active=True, user__is_active=True, user__groups__name=SELLER)
+    if current_id:
+        allowed |= Q(pk=current_id)
+    return Seller.objects.filter(allowed).distinct().order_by("name", "pk")
+
+
 class CustomerForm(MasterForm):
     class Meta:
         model=Customer
         fields=("identification","name","address","city","phone","contact","seller","active")
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
+        self.fields["seller"].queryset = assignable_sellers(self.instance.seller_id)
         if self.instance.pk:
             self.fields["identification"].disabled=True
 ProductForm=model_form(Product,("name","list_price","vat_rate","active"))
@@ -145,3 +154,4 @@ def translate(form):
         if name in LABELS:
             field.label=LABELS[name]
     return form
+

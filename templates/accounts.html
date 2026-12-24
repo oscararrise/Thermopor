@@ -1,4 +1,11 @@
 {% extends "base.html" %}{% block content %}
 <div class="heading"><div><p class="eyebrow">ADMINISTRACIÓN</p><h1>Usuarios</h1></div><a class="button" href="{% url 'account_new' %}">Nuevo usuario</a></div>
-<section class="card table-wrap"><table><thead><tr><th>Usuario</th><th>Nombre</th><th>Perfil</th><th>Vendedor</th><th>Último ingreso</th><th>Estado</th><th>Acción</th></tr></thead><tbody>
-{% for a in accounts %}<tr><td>{{ a.username }}</td><td>{{ a.get_full_name }}</td><td>{{ a.business_profile }}</td><td>{{ a.seller.name|default:"—" }}</td><td>{{ a.last_login|date:"d/m/Y H:i"|default:"Sin ingresos" }}</td><td>{{ a.is_active|yesno:"Activo,Inactivo" }}{% if a.access_control.expires_at %}<br>Vence {{ a.access_control.expires_at|date:"d/m/Y H:i" }}{% endif %}</td><td>{% if a.pk != user.pk %}<a href="{% url 'account_edit' a.pk %}">Editar</a>{% endif %}</td></tr>{% endfor %}</tbody></table></section>{% endblock %}
+<section class="card table-wrap"><table><thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Último ingreso</th><th>Estado</th><th>Acción</th></tr></thead><tbody>
+{% for a in accounts %}<tr><td>{{ a.username }}</td><td>{{ a.display_name|default:'—' }}</td><td>{{ a.business_profile }}</td><td>{{ a.last_login|date:"d/m/Y H:i"|default:"Sin ingresos" }}</td><td>{{ a.is_active|yesno:"Activo,Inactivo" }}{% if a.access_control.expires_at %}<br>Vence {{ a.access_control.expires_at|date:"d/m/Y H:i" }}{% endif %}</td><td>{% if a.pk != user.pk %}<a href="{% url 'account_edit' a.pk %}">Editar</a>{% endif %}</td></tr>{% endfor %}</tbody></table></section>{% if pending %}
+<section class="card"><h2>Vendedores sin cuenta</h2>
+<p>Para conservar sus clientes y pedidos, crea el usuario desde esta lista.</p>
+{% for seller in pending %}
+<div class="heading"><strong>{{ seller.name }}</strong>
+<a href="{% url 'account_new' %}?alta={{ seller.code }}">Crear usuario</a></div>
+{% endfor %}</section>
+{% endif %}{% endblock %}

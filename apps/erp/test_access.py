@@ -102,3 +102,62 @@ class AccessTests(TestCase):
         book = load_workbook(BytesIO(self.client.get(url, {"export":"all"}).content))
         self.assertEqual(len(book.sheetnames), 7)
         self.assertEqual(book["Detalle"].cell(4, 12).value, 200)
+
+
+    def test_simple_user_creation_and_role_changes(self):
+        self.login(MANAGER)
+        url = reverse("account_new")
+        self.assertEqual(list(self.client.get(url).context["form"].fields),
+                         ["username", "profile", "temporary"])
+        response = self.client.post(url, {"username": "ana.diaz", "profile": SELLER,
+                                          "temporary": "Bambu!73902Azul"})
+        self.assertRedirects(response, reverse("accounts"))
+        user = m.CustomUser.objects.get(username="ana.diaz")
+        self.assertTrue(user.is_active and user.check_password("Bambu!73902Azul"))
+        seller = m.Seller.objects.get(user=user, active=True)
+        self.assertEqual(seller.name, "Ana Diaz")
+        for profile, active in [(SALES, True), (SELLER, False), (SELLER, True)]:
+            data = {"profile": profile}
+            if active:
+                data["is_active"] = "on"
+            self.assertRedirects(self.client.post(reverse("account_edit", args=[user.pk]), data),
+                                 reverse("accounts"))
+            seller.refresh_from_db()
+            self.assertEqual(seller.active, active and profile == SELLER)
+            self.assertEqual(seller.user_id, user.pk)
+
+    def test_existing_seller_activation(self):
+        self.login(MANAGER)
+        self.seller.user = None
+        self.seller.save()
+        url = reverse("account_new") + "?alta=" + str(self.seller.code)
+        data = {"username": "zona", "temporary": "Bambu!73902Azul", "profile": MANAGER}
+        self.assertRedirects(self.client.post(url, data), reverse("accounts"))
+        self.seller.refresh_from_db()
+        self.assertEqual(self.seller.user.username, "zona")
+        self.assertTrue(self.seller.user.groups.filter(name=SELLER).exists())
+        self.assertEqual(self.order.seller_id, self.seller.pk)
+        self.assertEqual(self.client.post(url, data).status_code, 404)
+
+    def test_edit_own_initial_order(self):
+        self.login(SELLER)
+        detail = reverse("order", args=[self.order.pk])
+        url = detail + "?editar=1"
+        self.assertContains(self.client.get(detail), "Editar pedido")
+        self.assertContains(self.client.get(url), "Guardar cambios")
+        data = {"customer": self.data["customer"].pk, "delivery_address": "Calle 20",
+                "delivery_city": self.data["delivery_city"].pk, "remittance_mode": "BRANDED",
+                "version": self.order.version, "includes_vat": "on", "lines-TOTAL_FORMS": 1,
+                "lines-INITIAL_FORMS": 1, "lines-0-product": self.row["product"].pk,
+                "lines-0-quantity": 3, "lines-0-unit_price": 100}
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.total, 357)
+        self.assertEqual(self.order.delivery_address, "Calle 20")
+        self.assertTrue(m.AuditLog.objects.filter(action="order.edit").exists())
+        self.order.status = "PRODUCTION"
+        self.order.save()
+        self.assertNotContains(self.client.get(detail), "Editar pedido")
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        with self.assertRaises(PermissionDenied):
+            s.save_order(self.data, [self.row], self.users[SELLER], self.order.pk, self.order.version)

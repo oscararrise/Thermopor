@@ -66,6 +66,11 @@ def dashboard(request):
 @login_required
 @transaction.atomic
 def master(request,kind,pk=None):
+    if kind == "vendedores":
+        if request.method != "GET":
+            raise PermissionDenied
+        if request.GET.get("export") != "xlsx":
+            return redirect("accounts" if request.rights.get("accounts") else "dashboard")
     if kind not in MASTER:
         raise Http404
     model,cls,title=MASTER[kind]
@@ -76,8 +81,6 @@ def master(request,kind,pk=None):
     if pk is not None or request.GET.get("new") or request.method=="POST":
         instance=get_object_or_404(model,pk=pk) if pk else None
         form=f.translate(cls(request.POST if request.method=="POST" else None,instance=instance))
-        if kind == "vendedores" and not request.user.is_superuser:
-            form.fields.pop("user", None)
         if request.method=="POST" and form.is_valid():
             try:
                 with transaction.atomic():
@@ -153,12 +156,17 @@ def orders(request):
 @login_required
 def order(request,pk=None):
     agent = getattr(request, "agent", None)
-    if agent and pk:
-        own = get_object_or_404(m.Order, pk=pk, seller=agent)
-        if request.method != "GET" or "export" in request.GET:
+    obj = None
+    if pk:
+        scope = {"seller": agent} if agent else {}
+        obj = get_object_or_404(m.Order, pk=pk, **scope)
+    if agent and obj:
+        editing = request.GET.get("editar") == "1" and obj.status == "ORDER"
+        if "export" in request.GET or (request.method != "GET" and not editing):
             raise PermissionDenied
-        return render(request, "seller_detail.html", {"order": own, "items": sorted(own.items.all(), key=product_key)})
-    obj=get_object_or_404(m.Order,pk=pk) if pk else None
+        if not editing:
+            return render(request, "seller_detail.html", {
+                "order": obj, "items": sorted(obj.items.all(), key=product_key)})
     items = sorted(obj.items.all(), key=product_key) if obj else []
     if obj and request.method == "GET" and request.GET.get("export") == "xlsx":
         return order_export(obj, items)
@@ -186,6 +194,9 @@ def order(request,pk=None):
                 show_error(request,error)
     elif request.method=="POST":
         messages.error(request,"Información comercial bloqueada.")
+    if agent and obj:
+        return render(request, "order.html", {"order": obj, "form": form, "lines": lines,
+                                               "items": items, "states": m.STATUS_CHOICES})
     dispatch_form=invoice_form=delivery_form=None
     dispatch_obj=getattr(obj,"dispatch",None)
     if dispatch_obj and obj.status in ("DISPATCH","BILLING","INVOICED"):
@@ -278,9 +289,12 @@ def price(request):
     order_id=request.GET.get("order")
     order_id=int(order_id) if order_id and order_id.isdecimal() and len(order_id)<=18 else None
     if agent and order_id:
-        get_object_or_404(m.Order, pk=order_id, seller=agent, customer=c)
+        current = get_object_or_404(m.Order, pk=order_id, seller=agent)
+        if current.customer_id != c.pk:
+            order_id = None
     old=m.OrderItem.objects.filter(order_id=order_id,product=p).first() if order_id else None
-    return JsonResponse(dict(price=str(s.suggest_price(c,p,exclude_order=order_id,seller=agent)),vat_rate=str(old.vat_rate if old else p.vat_rate)))
+    suggested = old.unit_price if agent and old else s.suggest_price(c,p,exclude_order=order_id,seller=agent)
+    return JsonResponse(dict(price=str(suggested),vat_rate=str(old.vat_rate if old else p.vat_rate)))
 
 @login_required
 def production(request):
@@ -330,3 +344,4 @@ def remittance(request,pk):
     items = sorted(obj.items.all(), key=product_key)
     return render(request, "remittance_cash.html" if obj.remittance_mode == "CASH" else "remittance_branded.html",
                   {"order": obj, "items": items, "total_packages": sum(i.packages for i in items)})
+

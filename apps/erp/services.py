@@ -132,7 +132,7 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
     agent = None
     if role == SELLER:
         agent = assigned_seller(user)
-        if order_id or data["seller"].pk != agent.pk:
+        if data["seller"].pk != agent.pk:
             raise PermissionDenied
         if not Customer.objects.select_for_update().filter(
                 pk=data["customer"].pk, seller=agent, active=True).exists():
@@ -158,6 +158,8 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
         Sequence.objects.filter(pk=seq.pk).update(next_value=F("next_value")+1)
     else:
         order=Order.objects.select_for_update().get(pk=order_id)
+        if agent and (order.seller_id != agent.pk or order.status != "ORDER"):
+            raise PermissionDenied
         if expected_version!=order.version:
             raise ValidationError("El pedido cambió. Recargue.")
         if order.status not in ("ORDER","PRODUCTION"):
@@ -172,7 +174,8 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
     if not data["delivery_city"].active and (not order.pk or order.delivery_city_id!=data["delivery_city"].pk):
         raise ValidationError("Ciudad inactiva.")
     old={x.product_id:x for x in order.items.all()} if order.pk else {}
-    if not order.pk or order.customer_id!=customer.pk:
+    same_customer = order.pk and order.customer_id == customer.pk
+    if not same_customer:
         order.customer_identification=customer.identification
         order.customer_name=customer.name
     for field in ("customer","delivery_address","delivery_city","phone","contact","seller","purchase_order","notes","includes_vat","remittance_mode"):
@@ -192,8 +195,11 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
             raise ValidationError("Producto inactivo.")
         price=row["unit_price"]
         if agent:
-            p = Product.objects.get(pk=p.pk, active=True)
-            if price != suggest_price(customer, p, seller=agent):
+            if not p.active:
+                raise ValidationError("Producto inactivo.")
+            expected = (prior.unit_price if prior and same_customer else
+                        suggest_price(customer, p, exclude_order=order_id, seller=agent))
+            if price != expected:
                 raise ValidationError("El precio cambió. Vuelve a seleccionar el producto.")
         rate=prior.vat_rate if prior else p.vat_rate
         subtotal=money(price*row["quantity"])
@@ -410,3 +416,4 @@ def stock_plan():
         available=physical-reserved
         result.append(dict(product=product,physical=physical,reserved=reserved,available=available,required=required,pending=max(0,required-available)))
     return result
+
