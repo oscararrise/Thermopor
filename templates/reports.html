@@ -6,6 +6,7 @@
   <div><p class="eyebrow">CONTROL Y GESTIÓN</p><h1>{{ title }}</h1><p class="muted">{% if kind == "overview" %}Visión general de ventas, inventario y cumplimiento de pedidos.{% else %}{% for item in reports %}{% if item.key == kind %}{{ item.description }}{% endif %}{% endfor %}{% endif %}</p></div>
  </header>
  <nav class="report-tabs" aria-label="Reportes administrativos">
+  <a href="{% url 'management_reports' %}?report=operations">Producción y ventas</a>
   <a href="{% url 'management_reports' %}">Reportes de gestión</a>
   <a href="{{ overview_url }}" {% if kind == "overview" %}aria-current="page"{% endif %}>Dashboard general</a>
   {% for item in reports %}<a href="{{ item.url }}" {% if kind == item.key %}aria-current="page"{% endif %}>{{ item.name }}</a>{% endfor %}

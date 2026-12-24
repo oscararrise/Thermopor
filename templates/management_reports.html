@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block content %}
 <div class="heading"><div><p class="eyebrow">CONTROL Y GESTIÓN</p><h1>Reportes de gestión</h1></div><a href="{% url 'reports' %}">Dashboard general</a></div>
+<p><a class="button" href="?report=operations">Reportes de producción y ventas</a></p>
 <form class="card" method="get">
   {% if key %}<input type="hidden" name="report" value="{{ key }}">{% endif %}
   {{ form.non_field_errors }}
