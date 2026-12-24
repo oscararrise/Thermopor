@@ -1,7 +1,9 @@
 {% extends 'base.html' %}{% load erp_format %}
 {% block content %}
 <div class="heading"><h1>{% if request.agent %}Mis pedidos{% else %}Pedidos{% endif %}</h1><a class="button" href="{% url 'order_new' %}">+ Nuevo pedido</a></div>
+{% if seller_month %}<p>{{ seller_month|date:"F Y" }} · {{ page.paginator.count }} pedido{{ page.paginator.count|pluralize:"s" }}</p>{% endif %}
 <form class="filters">
+ {% if seller_month %}<input type="hidden" name="month" value="{{ seller_month|date:'Y-m' }}">{% endif %}
  <input name="q" value="{{ q }}" placeholder="Cliente, NIT, pedido o guía">
  <select name="state"><option value="">Todos los estados comerciales</option>{% for value,label in states %}<option value="{{ value }}" {% if value == state %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
  <select name="alert"><option value="">Todo el seguimiento</option>{% for value,label in alerts %}<option value="{{ value }}" {% if value == alert %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>

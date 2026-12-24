@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from collections import Counter
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -24,9 +25,11 @@ def show_error(request,error):
 def dashboard(request):
     if hasattr(request, "agent"):
         own = m.Order.objects.filter(seller=request.agent)
-        monthly = own.filter(created_at__date__gte=timezone.localdate().replace(day=1))
+        month = timezone.localdate().replace(day=1)
+        monthly = own.filter(created_at__year=month.year, created_at__month=month.month)
         totals = {r["status"]: r["n"] for r in monthly.values("status").annotate(n=Count("pk"))}
         return render(request, "seller_home.html", {
+            "seller_month": month,
             "month_count": sum(totals.values()),
             "cards": [(code, label, totals.get(code, 0)) for code, label in m.STATUS_CHOICES],
             "recent": own.order_by("-created_at")[:10],
@@ -131,8 +134,17 @@ def master(request,kind,pk=None):
 @login_required
 def orders(request):
     qs=m.Order.objects.select_related("seller","dispatch").order_by("-created_at")
+    seller_month = None
     if hasattr(request, "agent"):
         qs = qs.filter(seller=request.agent)
+        if request.GET.get("month"):
+            try:
+                seller_month = date.fromisoformat(request.GET["month"] + "-01")
+                if seller_month.year < 1900 or seller_month.year > 9998:
+                    raise ValueError
+            except ValueError:
+                raise Http404("Mes inválido.")
+            qs = qs.filter(created_at__year=seller_month.year, created_at__month=seller_month.month)
     state=request.GET.get("state","")
     q=request.GET.get("q","")
     if state in dict(m.STATUS_CHOICES):
@@ -151,7 +163,7 @@ def orders(request):
     for entry in page:
         entry.delivery_status=delivery_state(entry,today)
         entry.overdue_days=(today-entry.dispatch.planned_date).days if entry.delivery_status=="Despacho atrasado" else 0
-    return render(request,"orders.html",{"page":page,"states":m.STATUS_CHOICES,"state":state,"q":q,"alert":alert,"alerts":ALERTS})
+    return render(request,"orders.html",{"seller_month":seller_month,"page":page,"states":m.STATUS_CHOICES,"state":state,"q":q,"alert":alert,"alerts":ALERTS})
 
 @login_required
 def order(request,pk=None):

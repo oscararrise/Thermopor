@@ -33,6 +33,24 @@ class AccessTests(TestCase):
     def login(self, role):
         self.client.force_login(self.users[role], backend="django.contrib.auth.backends.ModelBackend")
 
+    def test_seller_month_links(self):
+        from datetime import timedelta
+        self.login(SELLER)
+        month = timezone.localdate().replace(day=1)
+        old = s.save_order(self.data, [self.row], self.users[SALES])
+        m.Order.objects.filter(pk=old.pk).update(created_at=timezone.now()-timedelta(days=40))
+        other = m.Seller.objects.create(name="Otra zona")
+        s.save_order(dict(self.data, seller=other), [self.row], self.users[SALES])
+        home = self.client.get(reverse("dashboard"))
+        for state, label, count in home.context["cards"]:
+            link = f'{reverse("orders")}?state={state}&amp;month={month:%Y-%m}'
+            self.assertContains(home, link)
+            page = self.client.get(reverse("orders"), {"state": state, "month": month.strftime("%Y-%m")})
+            ids = [item.pk for item in page.context["page"]]
+            self.assertEqual(len(ids), count)
+            self.assertEqual(ids, [self.order.pk] if state == "ORDER" else [])
+        self.assertEqual(self.client.get(reverse("orders")).context["page"].paginator.count, 2)
+
     def test_scope(self):
         self.login(SELLER)
         for name in ("dashboard", "orders", "order_new"):
