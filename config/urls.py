@@ -8,10 +8,13 @@ from apps.erp.production_views import production_batch
 from apps.erp.production_report import production_report, production_correct
 from apps.erp.receivable_views import reconcile
 from apps.erp.analytics import analytics, operations_analytics, audit_log
+from apps.erp.session_views import SignOut
+
 urlpatterns=[
+    path("admin/logout/", SignOut.as_view(), name="erp_admin_logout"),
     path("admin/",admin.site.urls),
     path("login/",auth.LoginView.as_view(),name="login"),
-    path("logout/",auth.LogoutView.as_view(),name="logout"),
+    path("logout/",SignOut.as_view(),name="logout"),
     path("password/",accounts.PasswordChange.as_view(),name="password_change"),
     path("password/done/",auth.PasswordChangeDoneView.as_view(),name="password_change_done"),
     path("",v.dashboard,name="dashboard"),

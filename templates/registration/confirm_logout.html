@@ -1,0 +1,11 @@
+{% load static %}<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thermopor | Cerrar sesión</title><link rel="stylesheet" href="{% static 'erp.css' %}"></head>
+<body class="login">
+<section class="login-panel"><img class="login-logo" src="{% static 'images/logo2.webp' %}" alt="Thermopor"></section>
+<section class="login-form"><form method="post" action="{% url 'logout' %}" class="card">
+{% csrf_token %}<h2>¿Quieres cerrar sesión?</h2>
+<p>La sesión de {{ user.username }} sigue abierta.</p>
+<button type="submit">Cerrar sesión</button>
+<a href="{% url 'dashboard' %}">Volver al inicio</a>
+</form></section></body></html>

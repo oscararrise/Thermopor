@@ -183,5 +183,11 @@ class BrowserTest(StaticLiveServerTestCase):
             self.assertTrue(page.locator("#id_seller").is_disabled())
             self.assertTrue(page.get_by_role("button", name="Guardar cambios").is_visible())
             self.assertEqual(page.locator('form[action*="/estado/"]').count(), 0)
+            page.locator(".account-menu summary").click()
+            page.get_by_role("button", name="Cerrar sesión").click()
+            page.wait_for_url(self.live_server_url + reverse("login"))
+            page.get_by_role("heading", name="Iniciar sesión").wait_for()
+            page.goto(self.live_server_url + reverse("logout"))
+            page.get_by_role("heading", name="Iniciar sesión").wait_for()
             browser.close()
 

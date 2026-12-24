@@ -53,7 +53,7 @@ class BusinessAccess(MiddlewareMixin):
             return None
         match = request.resolver_match
         action = match.url_name
-        if action == "logout":
+        if action in ("logout", "erp_admin_logout"):
             return None
         if match.app_name == "admin":
             if not user.is_superuser:

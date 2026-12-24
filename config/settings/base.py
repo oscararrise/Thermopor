@@ -40,6 +40,7 @@ DEFAULT_AUTO_FIELD="django.db.models.BigAutoField"
 LOGIN_URL="login"
 LOGIN_REDIRECT_URL="dashboard"
 LOGOUT_REDIRECT_URL="login"
+CSRF_FAILURE_VIEW = "apps.erp.session_views.csrf_failure"
 DATA_UPLOAD_MAX_MEMORY_SIZE=6*1024*1024
 
 INSTALLED_APPS += ["axes"]
