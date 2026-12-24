@@ -19,7 +19,7 @@ if(search && !customer.disabled){
  search.required=true;
  search.value=selected();
  function close(){
-   results.hidden=true;
+   hidePicker(results);
    search.setAttribute('aria-expanded','false');
    search.removeAttribute('aria-activedescendant');
    cursor=-1;
@@ -46,7 +46,8 @@ if(search && !customer.disabled){
      fragment.append(entry);
    });
    results.replaceChildren(fragment);
-   results.hidden=!matches.length;
+   if(matches.length)showPicker(search,results);
+   else hidePicker(results);
    search.setAttribute('aria-expanded',String(!results.hidden));
    status.textContent=matches.length?matches.length+' coincidencia(s). Selecciona un cliente.':'Sin coincidencias.';
  }
@@ -87,7 +88,12 @@ if(search && !customer.disabled){
    if(event.key==='Enter'){
      event.preventDefault();
      const enabled=matches.filter(o=>!o.disabled);
+     if(event.repeat||event.isComposing)return;
      if(!results.hidden)choose(cursor>=0?matches[cursor]:enabled.length===1?enabled[0]:null);
+     if(customer.value&&search.value===selected()&&search.validity.valid){
+       close();
+       advanceField(search);
+     }
      return;
    }
    if(!['ArrowDown','ArrowUp'].includes(event.key))return;
@@ -202,6 +208,7 @@ document.querySelector('#add-line').addEventListener('click',()=>{
  const n=Number(total.value);if(n>=100)return;
  list.insertAdjacentHTML('beforeend',document.querySelector('#empty-line').innerHTML.replaceAll('__prefix__',String(n)));
  total.value=n+1;
+ queueMicrotask(()=>document.getElementById('id_lines-'+n+'-product-search')?.focus());
  calc();
 });
 customer.addEventListener('change',()=>{loadCustomer(true);for(const line of list.querySelectorAll('.line'))loadPrice(line,true);});

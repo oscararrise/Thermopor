@@ -1,3 +1,67 @@
+// Keep suggestions clear of scrolling table cells without resizing the form.
+let activePicker=null;
+function positionPicker(){
+ if(!activePicker)return;
+ const {input,list}=activePicker;
+ const rect=input.getBoundingClientRect();
+ const viewport=window.visualViewport;
+ const top=viewport?.offsetTop||0, bottom=top+(viewport?.height||innerHeight);
+ const below=bottom-rect.bottom-8, above=rect.top-top-8;
+ const up=below<180&&above>below;
+ const width=Math.min(rect.width,document.documentElement.clientWidth-16);
+ Object.assign(list.style,{
+  width:width+'px',left:Math.max(8,Math.min(rect.left,document.documentElement.clientWidth-width-8))+'px',
+  maxHeight:Math.max(0,Math.min(240,up?above:below))+'px',
+  top:up?'auto':(rect.bottom+4)+'px',bottom:up?(innerHeight-rect.top+4)+'px':'auto'
+ });
+}
+function showPicker(input,list){
+ if(activePicker&&activePicker.list!==list)hidePicker(activePicker.list);
+ activePicker={input,list};
+ Object.assign(list.style,{position:'fixed',inset:'auto',margin:'0',padding:'0',height:'auto',
+  boxSizing:'border-box',zIndex:'10000',whiteSpace:'normal',color:'#173451',textAlign:'left',
+  boxShadow:'0 6px 18px #142c4824',overscrollBehavior:'contain'});
+ if(list.showPopover)list.popover='manual';
+ list.hidden=false;
+ positionPicker();
+ if(list.showPopover&&!list.matches(':popover-open'))list.showPopover();
+ list.scrollTop=0;
+ input.setAttribute('aria-expanded','true');
+}
+function hidePicker(list){
+ if(activePicker?.list===list){
+  activePicker.input.setAttribute('aria-expanded','false');
+  activePicker=null;
+ }
+ if(list.hidePopover&&list.matches(':popover-open'))list.hidePopover();
+ list.hidden=true;
+}
+window.addEventListener('scroll',event=>{
+ if(activePicker&&event.target!==activePicker.list)positionPicker();
+},true);
+window.addEventListener('resize',positionPicker);
+window.visualViewport?.addEventListener('resize',positionPicker);
+window.visualViewport?.addEventListener('scroll',positionPicker);
+
+function advanceField(input){
+ const fields=[...(input.form||document).querySelectorAll('input,select,textarea,button[type=submit],button:not([type])')];
+ const next=fields.slice(fields.indexOf(input)+1).find(field=>
+  field.form===input.form&&!field.matches(':disabled,[readonly],[name$="-DELETE"]')&&
+  field.tabIndex>=0&&field.getClientRects().length&&getComputedStyle(field).visibility!=='hidden');
+ if(next){
+  next.focus({preventScroll:true});
+  next.scrollIntoView({block:'nearest',inline:'nearest'});
+ }
+}
+document.addEventListener('keydown',event=>{
+ const field=event.target;
+ if(event.defaultPrevented||event.key!=='Enter'||event.isComposing||event.ctrlKey||event.metaKey||
+    !field.matches('#order-form input:not([role=combobox]),#new-customer-form input:not([role=combobox])')||
+    ['button','submit','reset','file'].includes(field.type))return;
+ event.preventDefault();
+ if(!event.repeat&&field.reportValidity())advanceField(field);
+});
+
 let pickerId=0;
 function searchablePicker(select){
  if(select.disabled||select.multiple||select.hidden||select.dataset.picker||
@@ -42,7 +106,7 @@ function searchablePicker(select){
  select.style.setProperty('display','none','important');
  let matches=[], index=-1;
  function close(){
-  list.hidden=true;
+  hidePicker(list);
   input.setAttribute('aria-expanded','false');
   input.removeAttribute('aria-activedescendant');
   index=-1;
@@ -56,13 +120,6 @@ function searchablePicker(select){
   if(!option)return;
   select.value=option.value;
   select.dispatchEvent(new Event('change',{bubbles:true}));
- }
- function advance(){
-  const fields=[...(input.form||document).querySelectorAll('input,select,textarea,button[type=submit],button:not([type])')];
-  const next=fields.slice(fields.indexOf(input)+1).find(field=>
-   !field.matches(':disabled,[readonly]')&&field.tabIndex>=0&&field.getClientRects().length&&
-   getComputedStyle(field).visibility!=='hidden');
-  if(next)next.focus();
  }
  function highlight(i){
   if(index>=0){
@@ -87,7 +144,7 @@ function searchablePicker(select){
    row.setAttribute('role','option');
    row.textContent=option.text;
    row.style.cssText='padding:10px 12px;cursor:pointer;overflow-wrap:anywhere';
-   row.addEventListener('mouseenter',()=>highlight(i));
+   row.addEventListener('pointermove',()=>{if(index!==i)highlight(i);});
    row.addEventListener('mousedown',e=>e.preventDefault());
    row.addEventListener('click',()=>choose(option));
    fragment.append(row);
@@ -99,13 +156,11 @@ function searchablePicker(select){
    fragment.append(empty);
   }
   list.replaceChildren(fragment);
-  list.scrollTop=0;
-  list.hidden=false;
-  input.setAttribute('aria-expanded','true');
+  showPicker(input,list);
  }
  function open(){if(input.value===label()){input.select();show('');}else show(input.value);}
  input.addEventListener('focus',open);
- input.addEventListener('click',()=>{if(list.hidden)open();});
+ input.addEventListener('click',()=>{if(list.hidden)open();else if(input.value===label())input.select();});
  input.addEventListener('input',()=>{
   if(!input.value&&Array.from(select.options).some(o=>o.value==='')){
    select.value='';
@@ -124,7 +179,7 @@ function searchablePicker(select){
    if(option)choose(option);
    else if(input.value!==label()||!input.checkValidity()){open();return;}
    close();
-   advance();
+   advanceField(input);
    return;
   }
   if(!['ArrowDown','ArrowUp'].includes(e.key))return;
