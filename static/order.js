@@ -142,6 +142,7 @@ function fields(data){
   if(data[key]===undefined)continue;
   const input=document.getElementById('id_'+field);
   input.value=data[key]??'';
+  if(field==='delivery_city')input.dispatchEvent(new Event('change',{bubbles:true}));
   const notice=document.getElementById(field+'-notice');
   if(notice){
    const searchInput=input.previousElementSibling;
