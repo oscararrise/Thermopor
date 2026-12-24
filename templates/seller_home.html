@@ -1,5 +1,116 @@
-{% extends "base.html" %}{% load erp_format %}{% block content %}
-<div class="heading"><div><p class="eyebrow">{{ request.agent.name }} · {% now "F Y" %}</p><h1>Mis pedidos del mes</h1><p>{{ month_count }} pedidos asignados este mes</p></div><a class="button" href="{% url 'order_new' %}">Nuevo pedido</a></div>
-<div class="management-grid">{% for code,label,n in cards %}<section class="card"><span class="pill" data-state="{{ code }}">{{ label }}</span><h2>{{ n }}</h2></section>{% endfor %}</div>
-<div class="heading"><h2>Pedidos recientes</h2><a href="{% url 'orders' %}">Ver todos mis pedidos</a></div>
-{% for item in recent %}<a class="card seller-item" href="{% url 'order' item.pk %}"><strong>#{{ item.number }} · {{ item.customer_name }}</strong><span>{{ item.created_at|date:"d/m/Y" }}</span><span class="pill" data-state="{{ item.status }}">{{ item.get_status_display }}</span></a>{% empty %}<p>Sin pedidos asignados.</p>{% endfor %}{% endblock %}
+{% extends "base.html" %}{% load erp_format %}
+{% block content %}
+<style>
+.seller-home{min-width:0;container-type:inline-size}
+.seller-home .home-head{align-items:center}
+.seller-home .eyebrow{overflow-wrap:anywhere}
+.seller-home .priority-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+.seller-home [data-code="ORDER"]{--tone:#2373ca}
+.seller-home [data-code="PRODUCTION"]{--tone:#c48110}
+.seller-home [data-code="DISPATCH"]{--tone:#8052b6}
+.seller-home [data-code="BILLING"]{--tone:#13849a}
+.seller-home [data-code="INVOICED"]{--tone:#098467}
+.seller-home [data-code="CANCELLED"]{--tone:#c54b59}
+.seller-home .priority-card{padding:14px;gap:12px}
+.seller-home .priority-label{font-size:13px;font-weight:650;color:#425970}
+.seller-home .metric-line{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.seller-home .metric-line svg{width:34px;height:34px;padding:7px;border-radius:10px;color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,white)}
+.seller-home .panel-head{flex-wrap:wrap}
+.seller-home .seller-list td{vertical-align:middle}
+.seller-home .seller-list td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
+.seller-home .seller-list td a{font-weight:650}
+.seller-home .seller-list td:last-child,.seller-home .seller-list th:last-child{text-align:right}
+.seller-home .seller-list .pill{white-space:nowrap}
+.seller-home .seller-list .mobile-date{display:none}
+.seller-home .month-ring{width:166px;aspect-ratio:1;margin:10px auto 20px;display:grid;place-items:center;border-radius:50%;background:#e7edf4}
+.seller-home .ring-center{background:white;border-radius:50%;width:77%;aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+.seller-home .ring-center strong{color:var(--ink);font-size:32px;line-height:1.2}
+.seller-home .breakdown{padding:0 18px 12px}
+.seller-home .breakdown div{display:flex;gap:9px;align-items:center;border-top:1px solid var(--border);padding:10px 0;font-size:13px}
+.seller-home .breakdown strong{margin-left:auto;font-variant-numeric:tabular-nums}
+.seller-home .state-dot{background:var(--tone)}
+@container(max-width:1000px){
+ .seller-home .priority-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .seller-home .home-work{grid-template-columns:1fr}
+}
+@container(max-width:600px){
+ .seller-home .home-head{align-items:flex-start;flex-direction:column}
+ .seller-home .priority-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .seller-home .priority-card{padding:11px;gap:6px}
+ .seller-home .priority-label{font-size:12px}
+ .seller-home .seller-list .desktop-date{display:none}
+ .seller-home .seller-list .mobile-date{display:block;font-size:11px;color:var(--muted);margin-top:4px}
+ .seller-home .seller-list table{width:100%;table-layout:fixed}
+ .seller-home .seller-list th,.seller-home .seller-list td{padding:10px 6px;font-size:12px;overflow-wrap:anywhere;white-space:normal}
+ .seller-home .seller-list th:first-child{width:23%}
+ .seller-home .seller-list th:last-child{width:34%}
+ .seller-home .seller-list .pill{white-space:normal;font-size:11px;padding:4px 6px}
+}
+</style>
+<div class="seller-home">
+  <div class="home-head">
+    <div><p class="eyebrow">{{ request.agent.name }}</p>
+      <h1>Mis pedidos del mes</h1>
+      <p>{{ month_count|grouped }} pedido{{ month_count|pluralize:"s" }} asignado{{ month_count|pluralize:"s" }} este mes</p>
+    </div>
+    <span class="today-tag">{% now "F Y" %}</span>
+  </div>
+  <section class="priority-grid" aria-label="Pedidos del mes por estado">
+    {% for code,label,n in cards %}
+    <div class="card priority-card" data-code="{{ code }}">
+      <span class="priority-label">{{ label }}</span>
+      <div class="metric-line"><strong>{{ n|grouped }}</strong>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          {% if code == "ORDER" %}<path d="M9 4H5v17h14V4h-4M9 2h6v5H9zM8 11h8m-8 5h6"/>
+          {% elif code == "PRODUCTION" %}<path d="M3 21V4h4v9l7-5v5l7-5v13zM7 17h1m3 0h1m3 0h1"/>
+          {% elif code == "DISPATCH" %}<path d="M3 17H2V5h13v12H9m6-9h4l3 5v4h-1m-6 0h1"/><circle cx="6" cy="17" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/>
+          {% elif code == "BILLING" %}<path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6m-6 4h6"/>
+          {% elif code == "INVOICED" %}<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
+          {% else %}<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>{% endif %}
+        </svg>
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+  <div class="home-work">
+    <section class="card seller-list">
+      <div class="panel-head"><h2>Pedidos recientes</h2><a href="{% url 'orders' %}">Ver todos mis pedidos →</a></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Pedido</th><th>Cliente</th><th class="desktop-date">Fecha</th><th>Estado</th></tr></thead>
+        <tbody>{% for item in recent %}
+          <tr><td><a href="{% url 'order' item.pk %}">#{{ item.number }}</a></td>
+          <td><a href="{% url 'order' item.pk %}">{{ item.customer_name }}</a><span class="mobile-date">{{ item.created_at|date:"d/m/Y" }}</span></td>
+          <td class="desktop-date">{{ item.created_at|date:"d/m/Y" }}</td>
+          <td><span class="pill" data-state="{{ item.status }}">{{ item.get_status_display }}</span></td></tr>
+        {% empty %}<tr><td colspan="4"><div class="empty">Sin pedidos asignados.</div></td></tr>{% endfor %}</tbody>
+      </table></div>
+    </section>
+    <section class="card">
+      <div class="panel-head"><h2>Distribución del mes</h2></div>
+      <div class="month-ring" aria-hidden="true"><div class="ring-center"><strong>{{ month_count|grouped }}</strong>pedido{{ month_count|pluralize:"s" }}</div></div>
+      <div class="breakdown">
+        {% for code,label,n in cards %}
+        <div data-code="{{ code }}" data-count="{{ n|stringformat:'d' }}"><span class="state-dot"></span>{{ label }}<strong>{% if month_count %}{% widthratio n month_count 100 %}{% else %}0{% endif %}%</strong></div>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const panel = document.querySelector('.seller-home');
+  const entries = [...panel.querySelectorAll('.breakdown [data-count]')];
+  const total = entries.reduce((sum, el) => sum + Number(el.dataset.count), 0);
+  if (!total) return;
+  let offset = 0;
+  const stops = entries.map(el => {
+    const start = offset;
+    offset += 100 * Number(el.dataset.count) / total;
+    return getComputedStyle(el).getPropertyValue('--tone') + ' ' + start + '% ' + offset + '%';
+  });
+  panel.querySelector('.month-ring').style.background = 'conic-gradient(' + stops.join(',') + ')';
+})();
+</script>
+{% endblock %}
