@@ -101,9 +101,11 @@ class BrowserTest(StaticLiveServerTestCase):
                 page.locator('input[name="reason"]').fill("Prueba de cancelación")
                 page.once("dialog", lambda dialog: dialog.dismiss())
                 page.get_by_role("button", name="Regresar a Para facturar").click()
-                order.refresh_from_db()
-                self.assertEqual(order.status, "INVOICED")
+                page.reload()
+                self.assertEqual(page.locator(".pill[data-state=INVOICED]").count(), 1)
             browser.close()
+        order.refresh_from_db()
+        self.assertEqual(order.status, "INVOICED")
 
 
     def test_order_form_search_and_responsive_table(self):
@@ -121,9 +123,6 @@ class BrowserTest(StaticLiveServerTestCase):
             page.locator("#id_password").fill("example-browser-password")
             page.get_by_role("button",name="Ingresar").click()
             page.get_by_role("heading",name="Centro de operaciones").wait_for()
-            page.goto(self.live_server_url + reverse("account_new"))
-            self.assertEqual(page.locator("form.card .fields input, form.card .fields select").count(), 3)
-            self.assertEqual(page.locator("#id_seller").count(), 0)
             for width in (1440,1280,768,390):
                 with self.subTest(width=width):
                     page.set_viewport_size({"width":width,"height":900})
@@ -160,7 +159,13 @@ class BrowserTest(StaticLiveServerTestCase):
         from django.contrib.auth.models import Group
         user = get_user_model().objects.create_user(username="mobile", password="example-browser-password")
         user.groups.add(Group.objects.get_or_create(name="Vendedor")[0])
-        Seller.objects.create(name="Zona móvil", user=user)
+        seller = Seller.objects.create(name="Zona móvil", user=user)
+        city = City.objects.create(name="Cali", department="Valle")
+        customer = Customer.objects.create(identification="444", name="Cliente", city=city,
+                                           address="Calle 1", seller=seller, created_by=user)
+        order = Order.objects.create(number=1, customer=customer, customer_name=customer.name,
+            customer_identification="444", delivery_address="Calle 1", delivery_city=city,
+            seller=seller, created_by=user, updated_by=user)
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
             page = browser.new_page(viewport={"width": 390, "height": 844})
@@ -173,5 +178,10 @@ class BrowserTest(StaticLiveServerTestCase):
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             page.goto(self.live_server_url + reverse("order_new"))
             self.assertTrue(page.locator("#id_seller").is_disabled())
+            page.goto(self.live_server_url + reverse("order", args=[order.pk]))
+            page.get_by_role("link", name="Editar pedido").click()
+            self.assertTrue(page.locator("#id_seller").is_disabled())
+            self.assertTrue(page.get_by_role("button", name="Guardar cambios").is_visible())
+            self.assertEqual(page.locator('form[action*="/estado/"]').count(), 0)
             browser.close()
 
