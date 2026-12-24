@@ -240,6 +240,9 @@ def export_tables(tables, keys, detail, d):
 def management_reports(request):
     require(request.user, "management_reports")
     key = request.GET.get("report", "")
+    if key in ("monthly_sales", "monthly_invoices"):
+        from .monthly_sales import monthly_report
+        return monthly_report(request, key)
     if key and key not in CATALOG:
         raise Http404
     form = Filters(request.GET)

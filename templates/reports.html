@@ -10,6 +10,10 @@
   <a href="{{ overview_url }}" {% if kind == "overview" %}aria-current="page"{% endif %}>Dashboard general</a>
   {% for item in reports %}<a href="{{ item.url }}" {% if kind == item.key %}aria-current="page"{% endif %}>{{ item.name }}</a>{% endfor %}
   <a href="{% url 'production_report' %}">Producción por turno</a>
+  {% if request.rights.invoice %}
+  <a href="{% url 'management_reports' %}?report=monthly_sales">Ventas del mes con y sin IVA</a>
+  <a href="{% url 'management_reports' %}?report=monthly_invoices">Consecutivo de facturas por mes</a>
+  {% endif %}
  </nav>
  <form class="card report-filter" method="get" aria-label="Filtros de reporte">
   <input type="hidden" name="report" value="{{ kind }}">

@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block content %}
+<div class="heading"><h1>{{ title }}</h1><a href="{% url 'reports' %}">Volver a reportes</a></div>
+<section class="card">
+<form class="filters" method="get">
+<input type="hidden" name="report" value="{{ key }}">
+<div>{{ form.month.label_tag }}{{ form.month }}{{ form.month.errors }}</div>
+<button>Consultar</button>
+{% if period %}
+<a class="button secondary" href="?report={{ key }}&amp;month={{ period }}&amp;export=xlsx">Descargar Excel</a>
+<a href="?report={% if key == 'monthly_sales' %}monthly_invoices{% else %}monthly_sales{% endif %}&amp;month={{ period }}">{% if key == 'monthly_sales' %}Ver consecutivo de facturas{% else %}Ver ventas con y sin IVA{% endif %}</a>
+{% endif %}
+</form>
+<p>Solo se incluyen pedidos en estado Facturado según la fecha de la factura externa. La clasificación de IVA corresponde a la opción guardada en cada pedido.</p>
+{% if period %}
+<h2>{{ period }} · {{ count }} factura{{ count|pluralize:"s" }}</h2>
+{% if not count %}<p>No hay pedidos facturados este mes.</p>{% endif %}
+<div class="table-wrap"><table>
+<thead><tr>{% for h in headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in rows %}<tr>{% for value in row %}<td>{% if key == 'monthly_invoices' and forloop.counter == 2 %}{{ value|date:"d/m/Y" }}{% else %}{{ value }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+<tfoot><tr>{% for v in total %}<th>{{ v }}</th>{% endfor %}</tr></tfoot>
+</table></div>
+{% if page.has_other_pages %}<div class="pagination">{% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">Anterior</a>{% endif %} Página {{ page.number }} de {{ page.paginator.num_pages }} {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">Siguiente</a>{% endif %}</div>{% endif %}
+{% endif %}
+</section>{% endblock %}
