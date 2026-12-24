@@ -24,28 +24,35 @@ class WorkspaceTest(TestCase):
         self.assertContains(response, "Módulos principales")
 
     def test_all_directories(self):
-        for kind in ("clientes", "productos", "vendedores", "ciudades", "direcciones"):
+        for kind in ("clientes", "productos", "ciudades", "direcciones"):
             self.assertEqual(self.client.get(reverse("master", args=[kind])).status_code, 200)
 
     def test_master_navigation(self):
         html = self.client.get(reverse("master", args=["clientes"])).content.decode()
         sidebar = html.split('<aside id="app-sidebar"', 1)[1].split("</aside>", 1)[0]
         header = html.split('<header class="workspace-header">', 1)[1].split("</header>", 1)[0]
-        for kind in ("clientes", "productos", "vendedores", "ciudades", "direcciones"):
+        for kind in ("clientes", "productos", "ciudades", "direcciones"):
             href = 'href="{}"'.format(reverse("master", args=[kind]))
             self.assertEqual(sidebar.count(href), 1)
-            if kind in ("vendedores", "ciudades", "direcciones"):
+            if kind in ("ciudades", "direcciones"):
                 self.assertEqual(header.count(href), 1)
+
+        self.assertNotIn(reverse("master", args=["vendedores"]), sidebar + header)
+        self.assertIn(reverse("accounts"), sidebar)
 
     def test_seller_create_edit_and_assign(self):
         url = reverse("master", args=["vendedores"])
-        self.assertContains(self.client.get(url), "Nuevo vendedor")
-        self.assertRedirects(self.client.post(url, {"name": "Ana Ruiz", "active": "on"}), url)
-        seller = Seller.objects.get(name="Ana Ruiz")
+        self.assertRedirects(self.client.get(url), reverse("accounts"))
+        self.assertEqual(self.client.post(url, {"name": "Ana Ruiz"}).status_code, 403)
+        data = {"username": "ana.perez", "profile": "Vendedor", "temporary": "Cielo!5598Claro"}
+        self.assertRedirects(self.client.post(reverse("account_new"), data), reverse("accounts"))
+        seller = Seller.objects.get(name="Ana Perez")
         edit = reverse("master_edit", args=["vendedores", seller.pk])
-        self.assertRedirects(self.client.post(edit, {"name": "Ana Pérez", "active": "on"}), url)
+        self.assertEqual(self.client.post(edit, {"name": "Otro"}).status_code, 403)
         customers = reverse("master", args=["clientes"])
-        self.assertContains(self.client.get(customers, {"new": 1}), "Ana Pérez")
+        form = self.client.get(customers, {"new": 1})
+        self.assertContains(form, "Ana Perez")
+        self.assertNotContains(form, "Equipo demo")
         data = {"identification": "900.123-4", "name": "Prueba", "city": City.objects.get().pk,
                 "seller": seller.pk, "address": "Calle 1", "active": "on"}
         self.assertRedirects(self.client.post(customers, data), customers)
@@ -59,7 +66,6 @@ class WorkspaceTest(TestCase):
         address = {"customer": customer.pk, "city": customer.city_id, "address": "Calle 1"}
         for kind, data, field in (
             ("productos", {"name": "Panel A", "list_price": "100", "vat_rate": "19"}, "name"),
-            ("vendedores", {"name": "Ana Ruiz"}, "name"),
             ("ciudades", {"name": "Santa Marta", "department": "Magdalena"}, "name"),
             ("direcciones", address, "address"),
         ):
@@ -70,10 +76,9 @@ class WorkspaceTest(TestCase):
                 self.assertContains(self.client.post(url, duplicate), "Ya existe")
         other = Customer.objects.exclude(pk=customer.pk).get()
         self.assertRedirects(self.client.post(url, {**address, "customer": other.pk}), url)
-        seller = Seller.objects.get(name="Ana Ruiz")
-        edit = reverse("master_edit", args=["vendedores", seller.pk])
-        self.assertRedirects(self.client.post(edit, {"name": seller.name}), reverse("master", args=["vendedores"]))
-        self.assertContains(self.client.post(edit, {"name": "Equipo demo"}), "Ya existe")
+        data = {"username": "equipo.demo", "profile": "Vendedor", "temporary": "Cielo!5598Claro"}
+        self.assertContains(self.client.post(reverse("account_new"), data), "Ese vendedor ya existe")
+        self.assertFalse(CustomUser.objects.filter(username="equipo.demo").exists())
 
     def test_historical_duplicate_names_across_statuses(self):
         from .models import Product
@@ -93,3 +98,4 @@ class WorkspaceTest(TestCase):
         active = self.client.get(url, {"duplicates": "1", "active": "1"})
         self.assertEqual(active.context["page"].paginator.count, 1)
         self.assertEqual(Product.objects.count(), 3)
+

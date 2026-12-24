@@ -41,6 +41,9 @@ class BrowserTest(StaticLiveServerTestCase):
             page.locator("#id_password").fill("example-browser-password")
             page.get_by_role("button",name="Ingresar").click()
             page.get_by_role("heading",name="Centro de operaciones").wait_for()
+            page.goto(self.live_server_url + reverse("account_new"))
+            self.assertEqual(page.locator("form.card .fields input, form.card .fields select").count(), 3)
+            self.assertEqual(page.locator("#id_seller").count(), 0)
             for width in (1440,1280,768,390):
                 page.set_viewport_size({"width":width,"height":900})
                 page.goto(self.live_server_url+reverse("dashboard"))
@@ -76,7 +79,15 @@ class BrowserTest(StaticLiveServerTestCase):
                     self.assertTrue(page.locator(".primary-kpis").is_visible())
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width+1)
                     if route=="analytics":
-                        self.assertTrue(page.locator(".chart-donut").first.is_visible())
+                        # Chart.js hides the HTML fallback after rendering the canvas.
+                        panel = page.locator('[data-type="doughnut"]').filter(
+                            has=page.locator(".chart-donut")).first
+                        canvas = panel.locator("canvas")
+                        if canvas.is_visible():
+                            self.assertTrue(canvas.evaluate(
+                                "(el) => !!window.Chart?.getChart(el)?.data.datasets[0].data.length"))
+                        else:
+                            self.assertTrue(panel.locator(".chart-donut").is_visible())
             for width in (320, 390, 768):
                 page.set_viewport_size({"width":width, "height":840})
                 for path in (reverse("plan"), reverse("inventory"), reverse("production"),
@@ -110,6 +121,9 @@ class BrowserTest(StaticLiveServerTestCase):
             page.locator("#id_password").fill("example-browser-password")
             page.get_by_role("button",name="Ingresar").click()
             page.get_by_role("heading",name="Centro de operaciones").wait_for()
+            page.goto(self.live_server_url + reverse("account_new"))
+            self.assertEqual(page.locator("form.card .fields input, form.card .fields select").count(), 3)
+            self.assertEqual(page.locator("#id_seller").count(), 0)
             for width in (1440,1280,768,390):
                 with self.subTest(width=width):
                     page.set_viewport_size({"width":width,"height":900})
@@ -160,3 +174,4 @@ class BrowserTest(StaticLiveServerTestCase):
             page.goto(self.live_server_url + reverse("order_new"))
             self.assertTrue(page.locator("#id_seller").is_disabled())
             browser.close()
+

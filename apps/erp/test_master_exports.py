@@ -35,8 +35,9 @@ class MasterExportTests(TestCase):
                                ("ciudades", "Cali"), ("vendedores", "=1+1"), ("direcciones", "Calle 2")):
             with self.subTest(kind=kind):
                 url = reverse("master", args=[kind])
-                for suffix in ("", "?new=1"):
-                    self.assertContains(self.client.get(url + suffix), f'href="{url}?export=xlsx"')
+                pages = [reverse("accounts")] if kind == "vendedores" else [url, url + "?new=1"]
+                for page in pages:
+                    self.assertContains(self.client.get(page), f'href="{url}?export=xlsx"')
                 sheet = self.download(kind)
                 self.assertEqual(sheet["A2"].value, expected)
                 self.assertEqual(sheet["A2"].data_type, "s")
@@ -67,3 +68,4 @@ class MasterExportTests(TestCase):
         self.assertContains(self.client.post(edit, data), "Ya existe un producto")
         data["name"] = other.name
         self.assertRedirects(self.client.post(edit, data), url)
+

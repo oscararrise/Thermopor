@@ -49,7 +49,8 @@ class IntegrationTests(TestCase):
             ("seller", "vendedores", self.seller, seller),
             ("delivery_city", "ciudades", self.city, city),
         ):
-            self.assertContains(response, f'href="{reverse("master", args=[kind])}" target="_blank"')
+            link = reverse("accounts") if field == "seller" else reverse("master", args=[kind])
+            self.assertContains(response, f'href="{link}" target="_blank"')
             self.assertIn(active, form.fields[field].queryset)
             self.assertNotIn(inactive, form.fields[field].queryset)
             self.assertContains(response, f'id="{field}-notice"')
@@ -89,7 +90,7 @@ class IntegrationTests(TestCase):
         for name in ("dashboard","orders","order_new","production","plan","inventory","reports","reconcile","analytics","operations_analytics","audit_log"):
             with self.subTest(name=name):
                 self.assertEqual(self.client.get(reverse(name)).status_code,200)
-        for kind in ("clientes","productos","vendedores","ciudades","direcciones"):
+        for kind in ("clientes","productos","ciudades","direcciones"):
             self.assertEqual(self.client.get(reverse("master",args=[kind])).status_code,200)
         for report in ("invoice","plan","dispatch"):
             response=self.client.get(reverse("reports"),{"report":report,"export":"xlsx"})
@@ -326,3 +327,4 @@ class IntegrationTests(TestCase):
             order = transition(order.pk, state, self.user, order.version, "Corregir pedido")
             balance.refresh_from_db()
             self.assertEqual((balance.physical, balance.reserved), (10, 0))
+
