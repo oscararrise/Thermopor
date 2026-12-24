@@ -6,7 +6,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Count, Sum, Q
+from django.db.models import Case, Count, F, Sum, Q, Value, When
+from django.db.models.functions import Lower, Replace, Trim
 from django.http import JsonResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -131,9 +132,25 @@ def master(request,kind,pk=None):
         qs = sorted(products, key=product_key)
     return render(request,"master.html",{"duplicates_only": duplicates_only, "duplicate_groups": duplicate_groups,"title":title,"kind":kind,"page":Paginator(qs,25).get_page(request.GET.get("page")),"q":q,"active":active,"counts":counts})
 
+ORDER_HEADERS = (("cliente", "Cliente"), ("vendedor", "Vendedor"),
+                 ("fecha", "Fecha"), ("estado", "Estado comercial"))
+
+
+def order_sort_key(column):
+    if column == "fecha":
+        return F("created_at")
+    if column == "estado":
+        return Case(*(When(status=code, then=Value(label)) for code, label in m.STATUS_CHOICES))
+    name = Lower(Trim("customer_name" if column == "cliente" else "seller__name"))
+    # SQLite lower() only handles ASCII. Fold both cases for Spanish names.
+    for accented, plain in zip("áéíóúüÁÉÍÓÚÜ", "aeiouuaeiouu"):
+        name = Replace(name, Value(accented), Value(plain))
+    return name
+
+
 @login_required
 def orders(request):
-    qs=m.Order.objects.select_related("seller","dispatch").order_by("-created_at")
+    qs=m.Order.objects.select_related("seller","dispatch")
     seller_month = None
     if hasattr(request, "agent"):
         qs = qs.filter(seller=request.agent)
@@ -159,11 +176,22 @@ def orders(request):
         if q.isdecimal() and len(q)<=18:
             query|=Q(number=int(q))
         qs=qs.filter(query)
+    sort = request.GET.get("sort", "-fecha")
+    if sort.removeprefix("-") not in dict(ORDER_HEADERS):
+        sort = "-fecha"
+    column = sort.removeprefix("-")
+    key = order_sort_key(column)
+    qs = qs.order_by(key.desc() if sort.startswith("-") else key.asc(), "-number")
+    headers = [
+        (label, "-" + field if sort == field else field,
+         "ascending" if sort == field else "descending" if column == field else "")
+        for field, label in ORDER_HEADERS
+    ]
     page=Paginator(qs,25).get_page(request.GET.get("page"))
     for entry in page:
         entry.delivery_status=delivery_state(entry,today)
         entry.overdue_days=(today-entry.dispatch.planned_date).days if entry.delivery_status=="Despacho atrasado" else 0
-    return render(request,"orders.html",{"seller_month":seller_month,"page":page,"states":m.STATUS_CHOICES,"state":state,"q":q,"alert":alert,"alerts":ALERTS})
+    return render(request,"orders.html",{"order_headers":headers,"order_sort":sort,"seller_month":seller_month,"page":page,"states":m.STATUS_CHOICES,"state":state,"q":q,"alert":alert,"alerts":ALERTS})
 
 @login_required
 def order(request,pk=None):

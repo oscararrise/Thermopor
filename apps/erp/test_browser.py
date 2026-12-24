@@ -207,6 +207,11 @@ class BrowserTest(StaticLiveServerTestCase):
             page.locator('.priority-card[data-code="ORDER"]').click()
             self.assertEqual(page.locator('select[name="state"]').input_value(), "ORDER")
             self.assertEqual(page.locator("tbody [data-state=ORDER]").count(), 1)
+            for direction in ("ascending", "descending"):
+                page.locator("thead a", has_text="Cliente").click()
+                self.assertEqual(page.locator("th[aria-sort]").get_attribute("aria-sort"), direction)
+                self.assertEqual(page.locator("tbody [data-state=ORDER]").count(), 1)
+                self.assertIn("state=ORDER", page.url)
             page.goto(self.live_server_url + reverse("order_new"))
             self.assertTrue(page.locator("#id_seller").is_disabled())
             page.locator("#id_purchase_order").fill("OC-22")

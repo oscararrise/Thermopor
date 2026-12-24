@@ -3,6 +3,7 @@
 <div class="heading"><h1>{% if request.agent %}Mis pedidos{% else %}Pedidos{% endif %}</h1><a class="button" href="{% url 'order_new' %}">+ Nuevo pedido</a></div>
 {% if seller_month %}<p>{{ seller_month|date:"F Y" }} · {{ page.paginator.count }} pedido{{ page.paginator.count|pluralize:"s" }}</p>{% endif %}
 <form class="filters">
+ <input type="hidden" name="sort" value="{{ order_sort }}">
  {% if seller_month %}<input type="hidden" name="month" value="{{ seller_month|date:'Y-m' }}">{% endif %}
  <input name="q" value="{{ q }}" placeholder="Cliente, NIT, pedido o guía">
  <select name="state"><option value="">Todos los estados comerciales</option>{% for value,label in states %}<option value="{{ value }}" {% if value == state %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
@@ -10,7 +11,15 @@
  <button>Filtrar</button><a class="button secondary" href="{% url 'orders' %}">Limpiar</a>
 </form>
 <div class="card table-wrap"><table>
-<thead><tr><th>Pedido</th><th>Cliente</th><th>Vendedor</th><th>Fecha</th><th>Estado comercial</th><th>Seguimiento</th><th>Despacho previsto</th><th>Guía</th><th>Total COP</th></tr></thead>
+<thead><tr><th>Pedido</th>
+{% for label,next_sort,direction in order_headers %}
+<th{% if direction %} aria-sort="{{ direction }}"{% endif %}>
+  <a href="{% querystring sort=next_sort page=None %}" title="Ordenar por {{ label }} {% if direction == 'ascending' %}en orden descendente{% else %}en orden ascendente{% endif %}" style="display:block;white-space:nowrap">
+    {{ label }} <span aria-hidden="true">{% if direction == 'ascending' %}↑{% elif direction == 'descending' %}↓{% else %}↕{% endif %}</span>
+  </a>
+</th>
+{% endfor %}
+<th>Seguimiento</th><th>Despacho previsto</th><th>Guía</th><th>Total COP</th></tr></thead>
 <tbody>{% for o in page %}<tr>
 <td><a href="{% url 'order' o.pk %}">#{{ o.number }}</a></td><td>{{ o.customer_name }}</td><td>{{ o.seller }}</td><td>{{ o.created_at|date:"d/m/Y" }}</td>
 <td><span class="pill" data-state="{{ o.status }}">{{ o.get_status_display }}</span></td>
