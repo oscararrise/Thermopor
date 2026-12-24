@@ -142,14 +142,9 @@ function fields(data){
   if(data[key]===undefined)continue;
   const input=document.getElementById('id_'+field);
   input.value=data[key]??'';
-  if(field==='delivery_city')input.dispatchEvent(new Event('change',{bubbles:true}));
+  if(field==='delivery_city'||field==='seller')input.dispatchEvent(new Event('change',{bubbles:true}));
   const notice=document.getElementById(field+'-notice');
   if(notice){
-   const searchInput=input.previousElementSibling;
-   if(searchInput?.classList.contains('search-select')){
-    searchInput.value='';
-    searchInput.dispatchEvent(new Event('input'));
-   }
    notice.hidden=Boolean(input.value);
   }
  }

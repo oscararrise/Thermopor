@@ -1,26 +1,41 @@
-function cityPicker(select){
+let pickerId=0;
+function searchablePicker(select){
+ if(select.disabled||select.multiple||select.hidden||select.dataset.picker||
+    (select.id==='id_customer'&&document.getElementById('customer-search')))return;
+ select.dataset.picker='true';
+ if(!select.id)select.id='erp-select-'+(++pickerId);
+ const city=['city','delivery_city','new-city'].includes(select.name);
+ const title=select.getAttribute('aria-label')||select.labels?.[0]?.firstChild?.textContent?.trim()||
+   ({state:'Estado',alert:'Seguimiento',active:'Estado',seller:'Vendedor','delivery-options':'Dirección'})[select.name||select.id]||'Opciones';
  const box=document.createElement('div'), input=document.createElement('input');
  const list=document.createElement('div');
- const options=Array.from(select.options).filter(o=>o.value&&!o.disabled);
+ const choices=()=>Array.from(select.options).filter(o=>!o.disabled&&!o.closest('optgroup[disabled]')&&(o.value||(!input.required&&!/^[-—]+$/.test(o.text.trim()))));
  const normalize=text=>text.trim().toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
  const label=()=>select.value?select.selectedOptions[0].text:'';
+ box.style.cssText='min-width:0;max-width:100%;position:relative';
+ input.style.cssText='width:100%;min-width:0;box-sizing:border-box;padding-right:26px';
+ const arrow=document.createElement('span');
+ arrow.textContent='▾';
+ arrow.setAttribute('aria-hidden','true');
+ arrow.style.cssText='position:absolute;right:10px;top:12px;pointer-events:none;color:#516883';
  input.type='search';
  input.id=select.id+'-search';
  input.autocomplete='off';
- input.placeholder='Escribe una ciudad o departamento…';
+ const emptyText=select.querySelector('option[value=""]')?.text.trim();
+ input.placeholder=city?'Escribe una ciudad o departamento…':emptyText&&!/^[-—]+$/.test(emptyText)?emptyText:'Buscar…';
  input.required=select.required;
  input.setAttribute('role','combobox');
  input.setAttribute('aria-autocomplete','list');
  input.setAttribute('aria-expanded','false');
- input.setAttribute('aria-label',select.labels?.[0]?.textContent||'Ciudad');
+ input.setAttribute('aria-label',title);
  for(const l of Array.from(select.labels||[]))l.htmlFor=input.id;
  list.id=input.id+'-results';
  list.setAttribute('role','listbox');
- list.setAttribute('aria-label','Ciudades');
+ list.setAttribute('aria-label',title);
  list.hidden=true;
  list.style.cssText='max-height:215px;overflow:auto;background:white;border:1px solid #cbd9e6;border-radius:8px';
  input.setAttribute('aria-controls',list.id);
- box.append(input,list);
+ box.append(input,arrow,list);
  select.before(box);
  select.required=false;
  select.hidden=true;
@@ -42,6 +57,13 @@ function cityPicker(select){
   select.value=option.value;
   select.dispatchEvent(new Event('change',{bubbles:true}));
  }
+ function advance(){
+  const fields=[...(input.form||document).querySelectorAll('input,select,textarea,button[type=submit],button:not([type])')];
+  const next=fields.slice(fields.indexOf(input)+1).find(field=>
+   !field.matches(':disabled,[readonly]')&&field.tabIndex>=0&&field.getClientRects().length&&
+   getComputedStyle(field).visibility!=='hidden');
+  if(next)next.focus();
+ }
  function highlight(i){
   if(index>=0){
    list.children[index].style.background='';
@@ -57,7 +79,7 @@ function cityPicker(select){
   const q=normalize(query);
   index=-1;
   input.removeAttribute('aria-activedescendant');
-  matches=options.filter(o=>normalize(o.text).includes(q));
+  matches=choices().filter(o=>normalize(o.text).includes(q));
   const fragment=document.createDocumentFragment();
   matches.forEach((option,i)=>{
    const row=document.createElement('div');
@@ -85,18 +107,24 @@ function cityPicker(select){
  input.addEventListener('focus',open);
  input.addEventListener('click',()=>{if(list.hidden)open();});
  input.addEventListener('input',()=>{
-  if(!input.value){
+  if(!input.value&&Array.from(select.options).some(o=>o.value==='')){
    select.value='';
    select.dispatchEvent(new Event('change',{bubbles:true}));
   }
-  input.setCustomValidity(input.value&&input.value!==label()?'Selecciona una ciudad de la lista.':'');
+  input.setCustomValidity(input.value!==label()?'Selecciona una opción de la lista.':'');
   show(input.value);
  });
  input.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&!list.hidden){e.preventDefault();sync();return;}
-  if(e.key==='Enter'&&!list.hidden){
+  if(e.key==='Enter'&&!e.isComposing){
    e.preventDefault();
-   choose(index>=0?matches[index]:matches.length===1?matches[0]:null);
+   if(e.repeat)return;
+   const exact=matches.filter(o=>normalize(o.text)===normalize(input.value));
+   const option=list.hidden?null:index>=0?matches[index]:matches.length===1?matches[0]:exact.length===1?exact[0]:null;
+   if(option)choose(option);
+   else if(input.value!==label()||!input.checkValidity()){open();return;}
+   close();
+   advance();
    return;
   }
   if(!['ArrowDown','ArrowUp'].includes(e.key))return;
@@ -111,6 +139,7 @@ function cityPicker(select){
  document.addEventListener('click',e=>{if(!box.contains(e.target))close();});
  document.addEventListener('focusin',e=>{if(!box.contains(e.target))close();});
  select.addEventListener('change',sync);
+ new MutationObserver(sync).observe(select,{childList:true,subtree:true});
  select.form?.addEventListener('reset',()=>setTimeout(sync,0));
  sync();
 }
@@ -125,23 +154,14 @@ document.addEventListener('DOMContentLoaded',()=>{
  if(active){active.classList.add('active');active.setAttribute('aria-current','page');active.closest('.module')?.classList.add('active-group');}
  const context=document.getElementById('screen-context');
  if(context)context.textContent=active?.textContent.trim()||document.querySelector('main h1')?.textContent.trim()||'Espacio de trabajo';
- for(const select of document.querySelectorAll('select')){
-  if(!select.disabled&&!select.multiple&&['city','delivery_city','new-city'].includes(select.name)){
-   cityPicker(select);
-   continue;
+ for(const select of document.querySelectorAll('select'))searchablePicker(select);
+ new MutationObserver(records=>{
+  for(const record of records)for(const node of record.addedNodes){
+   if(node.nodeType!==1||node.getAttribute('role')==='option')continue;
+   if(node.matches('select'))searchablePicker(node);
+   else node.querySelectorAll('select').forEach(searchablePicker);
   }
-  if(select.disabled || (select.id==='id_customer' && document.getElementById('customer-search')) || select.options.length<9)continue;
-  const input=document.createElement('input');
-  input.type='search';input.className='search-select';input.placeholder='Buscar opción…';input.setAttribute('aria-label','Buscar opciones');
-  select.before(input);
-  input.addEventListener('input',()=>{
-   const q=input.value.toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-   for(const option of select.options){
-    const match=option.text.toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(q);
-    option.hidden=Boolean(option.value)&&!match&&!option.selected;
-   }
-  });
- }
+ }).observe(document.body,{childList:true,subtree:true});
 });
 document.addEventListener('DOMContentLoaded',()=>{
  const menus=[...document.querySelectorAll('.module,.account-menu')];
