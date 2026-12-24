@@ -8,30 +8,134 @@ let choices=[];
 const search=document.querySelector('#customer-search');
 if(search && !customer.disabled){
  const group=document.querySelector('#customer-search-group'), status=document.querySelector('#customer-search-status');
- const options=Array.from(customer.options);
- const normalize=value=>String(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
- let matches=[];
- function filterCustomers(){
-  const query=normalize(search.value), selected=customer.value;
-  matches=options.filter(option=>option.value && normalize(option.textContent).includes(query));
-  customer.replaceChildren(...options.filter(option=>!option.value||option.value===selected||matches.includes(option)));
-  customer.value=selected;
-  status.textContent=query?(matches.length===0?'Sin coincidencias. La selección actual se conserva.':matches.length+' coincidencia(s). Selecciona un cliente.'): 'Escribe para filtrar la lista de clientes.';
- }
+ const results=document.querySelector('#customer-results');
+ const normalize=value=>String(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[\s.-]+/g,'');
+ const blank=customer.options[0];
+ let options=Array.from(customer.options).filter(o=>o.value), matches=[], cursor=-1, requestId=0;
+ const selected=()=>customer.value ? customer.selectedOptions[0].textContent : '';
  group.hidden=false;
- search.addEventListener('input',filterCustomers);
- search.addEventListener('keydown',event=>{
-  if(event.key==='Enter'){
-   event.preventDefault();
-   if(matches.length===1){
-    customer.value=matches[0].value;
-    customer.dispatchEvent(new Event('change',{bubbles:true}));
-    customer.focus();
-   }
-  }
-  if(event.key==='Escape'){search.value='';filterCustomers();}
+ customer.hidden=true;
+ customer.required=false;
+ search.required=true;
+ search.value=selected();
+ function close(){
+   results.hidden=true;
+   search.setAttribute('aria-expanded','false');
+   search.removeAttribute('aria-activedescendant');
+   cursor=-1;
+ }
+ function filterCustomers(){
+   const query=normalize(search.value===selected()?'':search.value), current=customer.value;
+   matches=options.filter(o=>normalize(o.textContent).includes(query));
+   const visible=matches.filter(o=>!o.disabled);
+   const chosen=options.find(o=>o.value===current&&!o.disabled);
+   if(chosen&&!visible.includes(chosen))visible.push(chosen);
+   customer.replaceChildren(blank,...visible);
+   customer.value=chosen?current:'';
+   cursor=-1;
+   search.removeAttribute('aria-activedescendant');
+   const fragment=document.createDocumentFragment();
+   matches.forEach((option,i)=>{
+     const entry=document.createElement('div');
+     entry.id='customer-result-'+i;
+     entry.setAttribute('role','option');
+     entry.setAttribute('aria-disabled',String(option.disabled));
+     entry.textContent=option.textContent+(option.disabled?' · Inactivo':'');
+     entry.addEventListener('mousedown',event=>event.preventDefault());
+     entry.addEventListener('click',()=>choose(option));
+     fragment.append(entry);
+   });
+   results.replaceChildren(fragment);
+   results.hidden=!matches.length;
+   search.setAttribute('aria-expanded',String(!results.hidden));
+   status.textContent=matches.length?matches.length+' coincidencia(s). Selecciona un cliente.':'Sin coincidencias.';
+ }
+ function choose(option){
+   if(!option||option.disabled)return;
+   customer.replaceChildren(blank,...options.filter(o=>!o.disabled));
+   customer.value=option.value;
+   search.value=selected();
+   search.setCustomValidity('');
+   close();
+   status.textContent='';
+   customer.dispatchEvent(new Event('change',{bubbles:true}));
+ }
+ async function refresh(){
+   const id=++requestId;
+   try{
+     const response=await fetch(group.dataset.url,{cache:'no-store'});
+     if(!response.ok)throw Error();
+     const data=await response.json();
+     if(id!==requestId)return;
+     options=data.customers.map(([pk,label,active])=>{
+       const o=new Option(label,String(pk));o.disabled=!active;return o;
+     });
+     if(document.activeElement===search&&!results.hidden)filterCustomers();
+     else if(document.activeElement===search&&!matches.length)filterCustomers();
+   }catch{status.textContent='No se pudo actualizar la lista de clientes.';}
+ }
+ search.addEventListener('focus',()=>{search.select();filterCustomers();refresh();});
+ search.addEventListener('click',()=>{if(results.hidden){search.select();filterCustomers();refresh();}});
+ search.addEventListener('input',()=>{
+   search.setCustomValidity('Selecciona un cliente de la lista.');
+   filterCustomers();
  });
- customer.addEventListener('change',()=>{search.value='';filterCustomers();});
+ search.addEventListener('keydown',event=>{
+   if(event.key==='Escape'){
+     event.preventDefault();search.value=selected();search.setCustomValidity('');status.textContent='';close();return;
+   }
+   if(event.key==='Enter'){
+     event.preventDefault();
+     const enabled=matches.filter(o=>!o.disabled);
+     if(!results.hidden)choose(cursor>=0?matches[cursor]:enabled.length===1?enabled[0]:null);
+     return;
+   }
+   if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+   event.preventDefault();
+   if(results.hidden)filterCustomers();
+   const step=event.key==='ArrowDown'?1:-1;
+   let i=cursor<0&&step<0?matches.length:cursor;
+   for(let n=0;n<matches.length;n++){
+     i=(i+step+matches.length)%matches.length;
+     if(matches[i].disabled)continue;
+     if(cursor>=0)results.children[cursor].setAttribute('aria-selected','false');
+     cursor=i;
+     const row=results.children[i];
+     row.setAttribute('aria-selected','true');
+     search.setAttribute('aria-activedescendant',row.id);
+     row.scrollIntoView({block:'nearest'});break;
+   }
+ });
+ document.addEventListener('click',event=>{if(!group.contains(event.target))close();});
+ document.addEventListener('focusin',event=>{if(!group.contains(event.target))close();});
+ form.addEventListener('submit',event=>{
+   if(!customer.value||search.value!==selected()){
+     event.preventDefault();search.setCustomValidity('Selecciona un cliente de la lista.');search.reportValidity();
+   }
+ });
+ const dialog=document.querySelector('#customer-dialog');
+ if(dialog){
+   const create=dialog.querySelector('form'), errors=dialog.querySelector('#customer-errors');
+   document.querySelector('#open-customer').onclick=()=>{close();dialog.showModal();};
+   document.querySelector('#cancel-customer').onclick=()=>dialog.close();
+   create.addEventListener('submit',async event=>{
+     event.preventDefault();
+     const save=create.querySelector('[type=submit]');
+     save.disabled=true;errors.textContent='';
+     try{
+       const response=await fetch(create.action,{method:'POST',body:new FormData(create)});
+       const data=await response.json();
+       if(!response.ok){errors.textContent=data.errors.flat().join(' ');return;}
+       requestId++;
+       const option=new Option(data.label,String(data.id));
+       options=options.filter(o=>o.value!==option.value);
+       options.push(option);choose(option);
+       status.textContent='Cliente guardado y seleccionado.';
+       create.reset();dialog.close();
+     }catch{errors.textContent='No se pudo confirmar el registro. Busca el NIT antes de volver a guardar.';}
+     finally{save.disabled=false;}
+   });
+ }
 }
 function fields(data){
  for(const [field,key] of Object.entries({delivery_address:'address',delivery_city:'city',phone:'phone',contact:'contact',seller:'seller'})){

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block content %}<div class="heading"><h1>Perfiles y permisos</h1><a class="button" href="{% url 'accounts' %}">Administrar usuarios</a></div>
 <div class="management-grid">
-<section class="card"><h2>Vendedor</h2><p>Crea pedidos para su cartera con el precio sugerido. Consulta sus pedidos y puede editarlos mientras estén en estado Pedido.</p></section>
+<section class="card"><h2>Vendedor</h2><p>Puede buscar clientes, crear clientes y registrar pedidos para cualquier cliente activo con el precio sugerido. Consulta sus pedidos y puede editarlos mientras estén en estado Pedido.</p></section>
 <section class="card"><h2>Producción</h2><p>Gestiona pedidos y despachos, imprime remisiones, registra y corrige producción. Consulta reportes. Puede avanzar y regresar entre Pedido y Facturado. Para cerrar requiere una factura registrada. No puede modificar facturas ni anular pedidos.</p></section>
 <section class="card"><h2>Ventas</h2><p>Administra maestros, pedidos, anulaciones, facturación, cartera y fletes. Consulta inventario y reportes.</p></section>
 <section class="card"><h2>Gerencia</h2><p>Incluye Ventas, administración de cuentas empresariales, auditoría, ajustes de inventario y corrección excepcional por turno. El registro inicial corresponde a Producción.</p></section></div>{% endblock %}

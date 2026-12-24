@@ -10,12 +10,12 @@ from .models import AccountControl, Seller
 
 SELLER, PROD, SALES, MANAGER = "Vendedor", "Producción", "Ventas", "Gerencia"
 ROLES = (SELLER, PROD, SALES, MANAGER)
-BASE = {"dashboard", "orders", "order_new", "order", "price", "customer_defaults"}
+BASE = {"dashboard", "orders", "order_new", "order", "price", "customer_defaults", "customer_choices"}
 OPERATIONS = BASE | {"change_state", "invoice_state", "dispatch", "delivery", "remittance", "inventory", "plan",
                      "reports", "management_reports", "production_report", "analytics", "operations_analytics"}
-COMMERCIAL = OPERATIONS | {"invoice", "reconcile", "master", "master_edit", "cancel"}
+COMMERCIAL = OPERATIONS | {"customer_new", "invoice", "reconcile", "master", "master_edit", "cancel"}
 PERMISSIONS = {
-    SELLER: BASE,
+    SELLER: BASE | {"customer_new"},
     PROD: OPERATIONS | {"production", "production_single", "production_correct"},
     SALES: COMMERCIAL,
     MANAGER: COMMERCIAL | {"production_correct", "adjust", "audit_log", "accounts", "account_new",

@@ -135,7 +135,7 @@ def save_order(data, rows, user, order_id=None, expected_version=None, request_k
         if data["seller"].pk != agent.pk:
             raise PermissionDenied
         if not Customer.objects.select_for_update().filter(
-                pk=data["customer"].pk, seller=agent, active=True).exists():
+                pk=data["customer"].pk, active=True).exists():
             raise PermissionDenied
     before=None
     if not rows:

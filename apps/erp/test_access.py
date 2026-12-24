@@ -76,6 +76,39 @@ class AccessTests(TestCase):
         self.assertNotContains(page, "19%")
         self.assertContains(page, "Total del pedido (COP)</dt><dd>$ 200,00")
 
+    def test_seller_directory_and_creation(self):
+        self.login(SELLER)
+        other = m.Seller.objects.create(name="Zona externa")
+        customer = self.data["customer"]
+        customer.seller = other
+        customer.save()
+        form = self.client.get(reverse("order_new")).context["form"]
+        self.assertIn(customer, form.fields["customer"].queryset)
+        self.assertContains(self.client.get(reverse("customer_choices")), "Cliente")
+        defaults = self.client.get(reverse("customer_defaults", args=[customer.pk])).json()
+        self.assertEqual(defaults["seller"], self.seller.pk)
+        order = s.save_order(self.data, [self.row], self.users[SELLER])
+        self.assertEqual(order.seller_id, self.seller.pk)
+        customer.refresh_from_db()
+        self.assertEqual(customer.seller_id, other.pk)
+        url = reverse("customer_new")
+        data = {"new-name":"Cliente nuevo", "new-identification":"12.345-6",
+                "new-address":"Calle 5", "new-city":customer.city_id, "new-seller":other.pk}
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 201)
+        new = m.Customer.objects.get(pk=response.json()["id"])
+        self.assertTrue(new.active)
+        self.assertEqual(new.seller_id, self.seller.pk)
+        self.assertEqual(new.created_by, self.users[SELLER])
+        self.assertEqual(self.client.post(url, {**data, "new-identification":"123456"}).status_code, 400)
+        self.assertEqual(self.client.get(reverse("master", args=["clientes"])).status_code, 403)
+        new.active = False
+        new.save()
+        self.assertNotIn(new, self.client.get(reverse("order_new")).context["form"].fields["customer"].queryset)
+        self.assertEqual(self.client.get(reverse("customer_defaults", args=[new.pk])).status_code, 404)
+        self.login(PROD)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+
     def test_scope(self):
         self.login(SELLER)
         for name in ("dashboard", "orders", "order_new"):

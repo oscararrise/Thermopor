@@ -186,10 +186,12 @@ def order(request,pk=None):
         return order_export(obj, items)
     editable=not obj or obj.status in ("ORDER","PRODUCTION")
     form=lines=None
+    if editable and request.rights.get("customer_new") and (not obj or obj.status == "ORDER"):
+        summary["new_customer"] = customer_form(request)
     if editable:
         form=f.translate(f.OrderForm(request.POST if request.method=="POST" else None,instance=obj))
         if agent:
-            form.fields["customer"].queryset = m.Customer.objects.filter(active=True, seller=agent)
+            form.fields["customer"].queryset = m.Customer.objects.filter(active=True).order_by("name", "pk")
             form.fields["seller"].queryset = m.Seller.objects.filter(pk=agent.pk)
             form.initial["seller"] = agent.pk
             form.fields["seller"].disabled = True
@@ -290,11 +292,55 @@ def invoice(request,pk):
         messages.error(request,form.errors.as_text())
     return redirect("order",pk=pk)
 
+def customer_form(request, data=None):
+    agent = getattr(request, "agent", None)
+    instance = m.Customer(active=True)
+    if agent:
+        instance.seller = agent
+    form = f.translate(f.CustomerForm(data, instance=instance, prefix="new"))
+    form.fields.pop("active")
+    if agent:
+        form.fields.pop("seller")
+    form.fields["city"].queryset = m.City.objects.filter(active=True).order_by("name", "department")
+    return form
+
+
+@login_required
+@require_POST
+@transaction.atomic
+def customer_new(request):
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ["erp.master.clientes"])
+    form = customer_form(request, request.POST)
+    if form.is_valid():
+        try:
+            with transaction.atomic():
+                customer = form.save(commit=False)
+                customer.created_by = request.user
+                customer.full_clean()
+                customer.save()
+                s.audit(request.user, "master.create", customer, {"before": None, "after": s.snapshot(customer)})
+        except (ValidationError, IntegrityError):
+            form.add_error(None, "Revisa los datos. Es posible que el cliente ya exista.")
+        else:
+            return JsonResponse({"id": customer.pk, "label": str(customer)}, status=201)
+    return JsonResponse({"errors": list(form.errors.values())}, status=400)
+
+
+@login_required
+def customer_choices(request):
+    customers = m.Customer.objects.order_by("name", "pk").only("name", "identification", "active")
+    response = JsonResponse({"customers": [[c.pk, str(c), c.active] for c in customers]})
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 @login_required
 def customer_defaults(request,pk):
-    scope = {"seller": request.agent} if hasattr(request, "agent") else {}
-    c=get_object_or_404(m.Customer,pk=pk,active=True, **scope)
-    return JsonResponse(dict(address=c.address,city=c.city_id,phone=c.phone,contact=c.contact,seller=c.seller_id,identification=c.identification,addresses=list(c.addresses.filter(active=True).values("id","address","city_id","phone","contact"))))
+    c=get_object_or_404(m.Customer,pk=pk,active=True)
+    seller_id = request.agent.pk if hasattr(request, "agent") else c.seller_id
+    return JsonResponse(dict(address=c.address,city=c.city_id,phone=c.phone,contact=c.contact,seller=seller_id,identification=c.identification,addresses=list(c.addresses.filter(active=True).values("id","address","city_id","phone","contact"))))
 @login_required
 def price(request):
     try:
@@ -303,7 +349,7 @@ def price(request):
     except ValueError:
         return JsonResponse({"error":"Selección inválida"},status=400)
     agent = getattr(request, "agent", None)
-    c=get_object_or_404(m.Customer,pk=customer, **({"seller": agent, "active": True} if agent else {}))
+    c=get_object_or_404(m.Customer,pk=customer, **({"active": True} if agent else {}))
     p=get_object_or_404(m.Product,pk=product, **({"active": True} if agent else {}))
     order_id=request.GET.get("order")
     order_id=int(order_id) if order_id and order_id.isdecimal() and len(order_id)<=18 else None
