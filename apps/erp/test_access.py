@@ -52,7 +52,7 @@ class AccessTests(TestCase):
         self.assertEqual(s.save_order(self.data, [self.row], self.users[SELLER]).seller, self.seller)
 
     def test_business_rules(self):
-        for role, target in [(SELLER, "PRODUCTION"), (PROD, "CANCELLED"), (PROD, "INVOICED")]:
+        for role, target in [(SELLER, "PRODUCTION"), (PROD, "CANCELLED"), (SELLER, "INVOICED")]:
             with self.assertRaises(PermissionDenied):
                 s.transition(self.order.pk, target, self.users[role], self.order.version)
         for role in (SELLER, SALES, MANAGER):
@@ -70,6 +70,44 @@ class AccessTests(TestCase):
         for name in ("accounts", "account_new", "profiles"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200)
         self.assertEqual(self.client.get(reverse("account_edit", args=[self.users[MANAGER].pk])).status_code, 403)
+
+    def test_production_round_trip(self):
+        self.login(PROD)
+        actor = self.users[PROD]
+        order = self.order
+        detail = reverse("order", args=[order.pk])
+        change = reverse("change_state", args=[order.pk])
+        s.record_production(dict(date=timezone.localdate(), shift=1, product=self.row["product"],
+                                 quantity=2, notes=""), actor)
+
+        def move(target, expected=None, **extra):
+            response = self.client.post(change, dict(target=target, version=order.version, **extra))
+            self.assertRedirects(response, detail)
+            order.refresh_from_db()
+            self.assertEqual(order.status, expected or target)
+
+        for state in ("PRODUCTION", "DISPATCH", "BILLING"):
+            move(state)
+        self.assertContains(self.client.get(detail), "debe registrar la factura externa")
+        move("INVOICED", expected="BILLING")
+        self.assertEqual(self.client.post(reverse("invoice", args=[order.pk])).status_code, 403)
+        s.save_invoice(order.pk, dict(number="FV-TEST-7", date=timezone.localdate(), notes=""),
+                       self.users[SALES], order.version)
+        order.refresh_from_db()
+        response = self.client.get(detail)
+        self.assertContains(response, 'name="target" value="INVOICED"')
+        self.assertNotContains(response, "Guardar factura")
+        move("INVOICED")
+        self.assertContains(self.client.get(detail), "Regresar a Para facturar")
+        move("BILLING", expected="INVOICED")
+        move("BILLING", reason="Corrección")
+        move("DISPATCH", expected="BILLING", reason="Falta confirmar")
+        move("DISPATCH", reason="Reintegro", stock_confirmed="1")
+        move("PRODUCTION", reason="Revisión")
+        move("ORDER", reason="Corrección")
+        self.assertEqual(order.invoice.number, "FV-TEST-7")
+        self.assertFalse(order.reservations.filter(active=True).exists())
+        self.assertEqual(order.history.filter(user=actor).count(), 8)
 
     def test_account_controls(self):
         u = self.users[SALES]

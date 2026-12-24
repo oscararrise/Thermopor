@@ -11,7 +11,7 @@ from .models import AccountControl, Seller
 SELLER, PROD, SALES, MANAGER = "Vendedor", "Producción", "Ventas", "Gerencia"
 ROLES = (SELLER, PROD, SALES, MANAGER)
 BASE = {"dashboard", "orders", "order_new", "order", "price", "customer_defaults"}
-OPERATIONS = BASE | {"change_state", "dispatch", "delivery", "remittance", "inventory", "plan",
+OPERATIONS = BASE | {"change_state", "invoice_state", "dispatch", "delivery", "remittance", "inventory", "plan",
                      "reports", "management_reports", "production_report", "analytics", "operations_analytics"}
 COMMERCIAL = OPERATIONS | {"invoice", "reconcile", "master", "master_edit", "cancel"}
 PERMISSIONS = {
@@ -85,5 +85,5 @@ class BusinessAccess(MiddlewareMixin):
             if target == "CANCELLED":
                 require(user, "cancel")
             if target == "INVOICED":
-                require(user, "invoice")
+                require(user, "invoice_state")
         return None

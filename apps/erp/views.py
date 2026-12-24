@@ -205,8 +205,10 @@ def order(request,pk=None):
         delivery_form=f.DeliveryForm(initial={"delivered_date":timezone.localdate()})
     if obj and obj.status=="BILLING" and request.rights.get("invoice"):
         invoice_form=f.translate(f.InvoiceForm(instance=m.InvoiceReference.objects.filter(order=obj).first()))
+    can_close = (obj and obj.status == "BILLING" and request.rights.get("invoice_state")
+                 and hasattr(obj, "invoice"))
     labels=dict(m.STATUS_CHOICES)
-    return render(request,"order.html",{"items":items,"back_label":labels.get(s.BACK.get(obj.status)) if obj else None,"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj and (obj.status != "BILLING" or invoice_form) else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj and (obj.status != "INVOICED" or request.rights.get("invoice")) else None,"cancel":request.rights.get("cancel") and obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
+    return render(request,"order.html",{"items":items,"back_label":labels.get(s.BACK.get(obj.status)) if obj else None,"order":obj,"form":form,"lines":lines,"dispatch_form":dispatch_form,"delivery_form":delivery_form,"delivery_status":delivery_state(obj) if obj else "","invoice_form":invoice_form,"next":s.NEXT.get(obj.status) if obj and (obj.status != "BILLING" or invoice_form or can_close) else None,"next_label":labels.get(s.NEXT.get(obj.status)) if obj else None,"back_state":s.BACK.get(obj.status) if obj and (obj.status != "INVOICED" or request.rights.get("invoice_state")) else None,"cancel":request.rights.get("cancel") and obj and obj.status in ("ORDER","PRODUCTION","DISPATCH","BILLING") and not getattr(getattr(obj,"dispatch",None),"delivered_date",None),"states":m.STATUS_CHOICES})
 
 @login_required
 @require_POST

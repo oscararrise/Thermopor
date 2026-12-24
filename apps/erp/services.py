@@ -267,7 +267,7 @@ def transition(order_id,target,user,expected_version,reason=""):
     if target == "CANCELLED":
         require(user, "cancel")
     if target == "INVOICED" or order.status == "INVOICED":
-        require(user, "invoice")
+        require(user, "invoice_state")
     previous=order.status
     if expected_version!=order.version:
         raise ValidationError("El pedido cambió. Recargue.")
